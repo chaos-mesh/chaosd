@@ -38,6 +38,8 @@ func TestCommandPositionalArgs(t *testing.T) {
 		{"recover missing arg", recover.NewRecoverCommand, nil, false},
 		{"recover extra arg", recover.NewRecoverCommand, []string{"uid-1", "uid-2"}, false},
 		{"recover valid", recover.NewRecoverCommand, []string{"uid-1"}, true},
+		{"recover all only", recover.NewRecoverCommand, []string{"--all"}, true},
+		{"recover all with kind", recover.NewRecoverCommand, []string{"--all", "--kind", "network"}, false},
 		{"search extra args", search.NewSearchCommand, []string{"uid-1", "uid-2"}, false},
 		{"search bool flag extra arg", search.NewSearchCommand, []string{"--all", "false"}, false},
 		{"search uid with status", search.NewSearchCommand, []string{"--status", "success", "uid-1"}, false},
