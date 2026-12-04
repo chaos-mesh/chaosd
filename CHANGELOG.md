@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Revert a partially applied fault when a scheduled run's attack fails, instead of cancelling the recovery along with its timer. [#305](https://github.com/chaos-mesh/chaosd/pull/305)
+
 ## [1.6.0] - 2026-11-05
 
 ### Changed

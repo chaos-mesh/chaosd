@@ -94,9 +94,16 @@ func (cj *CronJob) Run() {
 			log.Error("scheduled run errored", zap.String("expId", cj.experiment.Uid), zap.Error(panicErr))
 			if newRun != nil {
 				updErr = cj.scheduler.expRunStore.Update(context.Background(), newRun.UID, core.RunFailed, panicErr.Error())
-				if recoverTimer != nil {
+				// An attack can apply part of the fault before it fails, so run
+				// the recovery instead of dropping it along with the timer. Stop
+				// reports false once the timer has fired, which means RecoverRun
+				// already owns the recovery and clears the flag itself.
+				if recoverTimer != nil && recoverTimer.Stop() {
 					cj.setWaitForRecovery(false)
-					recoverTimer.Stop()
+					if recErr := cj.recoverFunc(); recErr != nil {
+						log.Warn("recovery after a failed run failed",
+							zap.String("expRunUID", newRun.UID), zap.Error(recErr))
+					}
 				}
 			} else {
 				// cannot even create a new run, maybe due to config error
