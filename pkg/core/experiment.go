@@ -17,6 +17,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	perr "github.com/pkg/errors"
@@ -135,4 +136,23 @@ func GetAttackByKind(kind string) *AttackConfig {
 	}
 
 	return &attackConfig
+}
+
+// DecodeAttackConfig creates an independent configuration from a recovery snapshot.
+func DecodeAttackConfig(kind, data string) (AttackConfig, error) {
+	if strings.TrimSpace(data) == "null" {
+		return nil, perr.New("recovery command is null")
+	}
+	exp := Experiment{Kind: kind, RecoverCommand: data}
+	config, err := exp.GetRequestCommand()
+	if err != nil {
+		return nil, err
+	}
+	if config.AttackKind() != kind {
+		return nil, perr.Errorf("recovery command kind %q does not match %q", config.AttackKind(), kind)
+	}
+	if kafka, ok := config.(*KafkaCommand); ok && kafka.OriginModeOfFiles == nil {
+		kafka.OriginModeOfFiles = make(map[string]uint32)
+	}
+	return config, nil
 }

@@ -63,6 +63,14 @@ func handleOutputChannelError(c chan any) error {
 }
 
 func ApplyDiskAttack(options core.AttackConfig, env Environment) error {
+	return applyDiskAttack(options, env, nil)
+}
+
+func (diskAttack) attackWithRecovery(options core.AttackConfig, env Environment, publish func()) error {
+	return applyDiskAttack(options, env, publish)
+}
+
+func applyDiskAttack(options core.AttackConfig, env Environment, publish func()) error {
 	var attackConf *core.DiskAttackConfig
 	var ok bool
 	if attackConf, ok = options.(*core.DiskAttackConfig); !ok {
@@ -74,6 +82,9 @@ func ApplyDiskAttack(options core.AttackConfig, env Environment) error {
 		cmdPool := pkgUtils.NewCommandPools(context.Background(), nil, poolSize)
 		env.Chaos.CmdPools[env.AttackUid] = cmdPool
 		fillDisk(attackConf, cmdPool, NewOutputHandler(handleDiskAttackOutput, outputChan))
+		if publish != nil {
+			publish()
+		}
 		cmdPool.Wait()
 		cmdPool.Close()
 		return handleOutputChannelError(outputChan)
@@ -84,6 +95,9 @@ func ApplyDiskAttack(options core.AttackConfig, env Environment) error {
 		env.Chaos.CmdPools[env.AttackUid] = cmdPool
 
 		applyPayload(attackConf, cmdPool, NewOutputHandler(handleDiskAttackOutput, outputChan))
+		if publish != nil {
+			publish()
+		}
 		cmdPool.Wait()
 		cmdPool.Close()
 		return handleOutputChannelError(outputChan)

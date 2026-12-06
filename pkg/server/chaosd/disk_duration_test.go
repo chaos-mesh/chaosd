@@ -17,6 +17,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -132,5 +133,44 @@ func TestDiskPayloadReportsCommandFailure(t *testing.T) {
 	env := Environment{AttackUid: "failure-test", Chaos: &Server{CmdPools: map[string]*utils.CommandPools{}}}
 	if err := ApplyDiskAttack(options, env); err == nil {
 		t.Fatal("command failure was ignored")
+	}
+}
+
+func TestScheduledDiskFillPublishesBeforeWait(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(dir, "dd"), []byte("#!/bin/sh\nexec /bin/sleep 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	server := newRunTestServer(t)
+	options := &core.DiskAttackConfig{
+		Kind: core.DiskAttack, Action: core.DiskFillAction, Schedule: "@every 1h", Duration: "10ms",
+		Path: filepath.Join(dir, "payload"), DdOptions: &[]core.DdOption{{}},
+	}
+	uid, err := server.ExecuteAttack(DiskAttack, options, core.CommandMode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := os.WriteFile(options.Path, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		server.Cron.Entries()[0].Job.Run()
+		if time.Since(start) >= 800*time.Millisecond {
+			t.Fatal("recovery waited for the fill process to exit")
+		}
+		if _, err := os.Stat(options.Path); !os.IsNotExist(err) {
+			t.Fatalf("recovery did not remove the run's file: %v", err)
+		}
+	}
+	runs, err := server.ExpRun.ListByExperimentUID(context.Background(), uid)
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("disk runs: %v, %v", runs, err)
+	}
+	for _, run := range runs {
+		if strings.Contains(run.Message, "panic") || run.RecoverCommand == "" {
+			t.Fatalf("disk cleanup failed: %s", run.Message)
+		}
 	}
 }

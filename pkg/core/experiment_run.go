@@ -37,16 +37,21 @@ type ExperimentRunStore interface {
 	Update(ctx context.Context, runUID string, status string, message string) error
 }
 
+type RunRecoveryStore interface {
+	SaveRecovery(ctx context.Context, runUID, command string) error
+}
+
 // ExperimentRun represents a run of an experiment
 type ExperimentRun struct {
-	ID           uint      `gorm:"primary_key" json:"id"`
-	UID          string    `gorm:"index:experiment_runs_uid" json:"uid"`
-	StartAt      time.Time `gorm:"autoCreateTime" json:"start_at"`
-	FinishedAt   time.Time `json:"finished_at"`
-	Status       string    `json:"status"`
-	Message      string    `json:"error"`
-	ExperimentID uint
-	Experiment   Experiment `gorm:"foreignKey:ExperimentID" json:"experiment"`
+	ID             uint      `gorm:"primary_key" json:"id"`
+	UID            string    `gorm:"index:experiment_runs_uid" json:"uid"`
+	StartAt        time.Time `gorm:"autoCreateTime" json:"start_at"`
+	FinishedAt     time.Time `json:"finished_at"`
+	Status         string    `json:"status"`
+	Message        string    `json:"error"`
+	ExperimentID   uint
+	Experiment     Experiment `gorm:"foreignKey:ExperimentID" json:"experiment"`
+	RecoverCommand string     `json:"-" swaggerignore:"true"`
 }
 
 func (exp Experiment) NewRun() *ExperimentRun {

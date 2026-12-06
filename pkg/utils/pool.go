@@ -27,9 +27,10 @@ import (
 
 // CommandPools is a group of commands runner
 type CommandPools struct {
-	cancel context.CancelFunc
-	pools  *tunny.Pool
-	wg     sync.WaitGroup
+	cancel    context.CancelFunc
+	pools     *tunny.Pool
+	wg        sync.WaitGroup
+	closeOnce sync.Once
 }
 
 // NewCommandPools returns a new CommandPools
@@ -112,7 +113,9 @@ func (p *CommandPools) Wait() {
 }
 
 func (p *CommandPools) Close() {
-	p.cancel()
-	p.Wait()
-	p.pools.Close()
+	p.closeOnce.Do(func() {
+		p.cancel()
+		p.Wait()
+		p.pools.Close()
+	})
 }

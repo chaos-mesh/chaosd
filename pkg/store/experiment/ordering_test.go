@@ -15,7 +15,9 @@ package experiment
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,7 +136,80 @@ func TestStoreSchemaMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sqlDB.Close() })
-	if err := db.AutoMigrate(&core.Experiment{}, &core.ExperimentRun{}, &core.IPSetRule{}, &core.IptablesRule{}, &core.TCRule{}); err != nil {
+	if err := db.Exec(`CREATE TABLE experiment_runs (
+		id integer PRIMARY KEY, uid text, start_at datetime, finished_at datetime,
+		status text, message text, experiment_id integer)`).Error; err != nil {
 		t.Fatal(err)
+	}
+	ctx := context.Background()
+	store := NewStore(&dbstore.DB{DB: db})
+	exp := &core.Experiment{Uid: "migration-test", Kind: core.StressAttack, RecoverCommand: `{"kind":"stress","action":"cpu"}`}
+	if err := store.Set(ctx, exp); err != nil {
+		t.Fatal(err)
+	}
+	started, finished := time.Unix(10, 0).UTC(), time.Unix(20, 0).UTC()
+	if err := db.Exec("INSERT INTO experiment_runs (uid, status, message, start_at, finished_at, experiment_id) VALUES (?, ?, ?, ?, ?, ?)",
+		"old-run", core.RunRecovered, "historic message", started, finished, exp.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	runs := NewRunStore(&dbstore.DB{DB: db})
+	old, err := runs.ListByExperimentID(ctx, exp.ID)
+	if err != nil || len(old) != 1 || old[0].RecoverCommand != "" || old[0].Status != core.RunRecovered {
+		t.Fatalf("old run after migration: %v, %v", old, err)
+	}
+	if old[0].UID != "old-run" || old[0].Message != "historic message" || !old[0].StartAt.Equal(started) || !old[0].FinishedAt.Equal(finished) {
+		t.Fatalf("migration changed historical fields: %+v", old[0])
+	}
+	run := exp.NewRun()
+	if err := runs.NewRun(ctx, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.Update(ctx, run.UID, core.RunFailed, "preserved failure"); err != nil {
+		t.Fatal(err)
+	}
+	snapshots := runs.(core.RunRecoveryStore)
+	command := `{"kind":"stress","action":"cpu","stress-ng-pid":12345}`
+	if err := snapshots.SaveRecovery(ctx, run.UID, command); err != nil {
+		t.Fatal(err)
+	}
+	if err := snapshots.SaveRecovery(ctx, "missing-run", command); err == nil {
+		t.Fatal("snapshot save ignored a missing run")
+	}
+	latest, err := runs.LatestRun(ctx, exp.ID)
+	if err != nil || latest.RecoverCommand != command || latest.Status != core.RunFailed || latest.Message != "preserved failure" {
+		t.Fatalf("snapshot update changed state: %v, %v", latest, err)
+	}
+	encoded, err := json.Marshal(latest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), "12345") || strings.Contains(string(encoded), "RecoverCommand") {
+		t.Fatalf("run snapshot leaked into JSON: %s", encoded)
+	}
+	if err := db.AutoMigrate(&core.IPSetRule{}, &core.IptablesRule{}, &core.TCRule{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestRunStoreMigrationFailureStopsNewRuns(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "readonly.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { sqlDB.Close() })
+	if err := db.Exec("PRAGMA query_only = ON").Error; err != nil {
+		t.Fatal(err)
+	}
+	runs := NewRunStore(&dbstore.DB{DB: db})
+	if err := db.Exec("PRAGMA query_only = OFF").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := runs.NewRun(context.Background(), (&core.Experiment{}).NewRun()); err == nil {
+		t.Fatal("migration failure was ignored")
 	}
 }
