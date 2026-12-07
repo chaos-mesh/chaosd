@@ -17,7 +17,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -169,8 +168,8 @@ func TestScheduledDiskFillPublishesBeforeWait(t *testing.T) {
 		t.Fatalf("disk runs: %v, %v", runs, err)
 	}
 	for _, run := range runs {
-		if strings.Contains(run.Message, "panic") || run.RecoverCommand == "" {
-			t.Fatalf("disk cleanup failed: %s", run.Message)
+		if run.Status != core.RunRecovered || run.Message != "" || run.RecoverCommand == "" {
+			t.Fatalf("disk cleanup failed: status=%s, message=%q, recover=%q", run.Status, run.Message, run.RecoverCommand)
 		}
 	}
 }

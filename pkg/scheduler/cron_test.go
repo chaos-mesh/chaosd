@@ -138,7 +138,7 @@ func TestScheduledRunSnapshotFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, data, duration, message             string
 		attackErr, recoverErr, saveErr, updateErr error
-		panicAttack, wantRecovery                 bool
+		skipPublish, panicAttack, wantRecovery    bool
 	}{
 		{name: "empty", message: "invalid run recovery"},
 		{name: "null", data: "null", message: "invalid run recovery"},
@@ -150,7 +150,8 @@ func TestScheduledRunSnapshotFailures(t *testing.T) {
 		{name: "recover", data: recoveryJSON, recoverErr: errors.New("recover failed"), message: "recover failed", wantRecovery: true},
 		{name: "status", data: recoveryJSON, updateErr: errors.New("status failed"), message: "status failed", wantRecovery: true},
 		{name: "attack", data: recoveryJSON, duration: "1h", attackErr: errors.New("attack failed"), message: "attack failed"},
-		{name: "panic", panicAttack: true, message: "panicked"},
+		{name: "attack-before-publish", skipPublish: true, attackErr: errors.New("attack failed"), message: "attack failed"},
+		{name: "panic", skipPublish: true, panicAttack: true, message: "panicked"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &runStore{saveErr: tc.saveErr, updateErr: tc.updateErr}
@@ -162,11 +163,15 @@ func TestScheduledRunSnapshotFailures(t *testing.T) {
 			job := newSnapshotJob(t, store, duration, func(run *core.ExperimentRun, publish func(string) error) (RunFuncs, error) {
 				return RunFuncs{
 					Attack: func() error {
-						if tc.panicAttack {
+						if tc.skipPublish {
 							time.Sleep(10 * time.Millisecond)
+						}
+						if tc.panicAttack {
 							panic(42)
 						}
-						_ = publish(tc.data)
+						if !tc.skipPublish {
+							_ = publish(tc.data)
+						}
 						return tc.attackErr
 					},
 					Recover: func() error {
@@ -188,6 +193,9 @@ func TestScheduledRunSnapshotFailures(t *testing.T) {
 			}
 			if recovered != tc.wantRecovery || run.Status != wantStatus || (tc.updateErr == nil && !strings.Contains(run.Message, tc.message)) {
 				t.Fatalf("recovered=%v, status=%s, message=%s", recovered, run.Status, run.Message)
+			}
+			if tc.skipPublish && strings.Contains(run.Message, "invalid run recovery") {
+				t.Fatalf("unpublished failure recorded spurious snapshot error: %s", run.Message)
 			}
 			if tc.data == recoveryJSON && tc.saveErr == nil && run.RecoverCommand != recoveryJSON {
 				t.Fatal("failure discarded captured recovery data")
@@ -294,5 +302,34 @@ func TestScheduleRetainsLegacyStoreCompatibility(t *testing.T) {
 	scheduler.Entries()[0].Job.Run()
 	if !attacked {
 		t.Fatal("legacy schedule did not execute")
+	}
+}
+
+func TestScheduleRunsRejectsInvalidConfiguration(t *testing.T) {
+	valid := core.NewStressCommand()
+	valid.Action, valid.Duration = core.StressCPUAction, "1ms"
+	validExp := &core.Experiment{Kind: valid.AttackKind(), Action: valid.String(), RecoverCommand: valid.RecoverData()}
+	noop := func(*core.ExperimentRun, func(string) error) (RunFuncs, error) { return RunFuncs{}, nil }
+
+	for _, tc := range []struct {
+		name    string
+		exp     *core.Experiment
+		prepare func(*core.ExperimentRun, func(string) error) (RunFuncs, error)
+	}{
+		{name: "nil-experiment", prepare: noop},
+		{name: "nil-factory", exp: validExp},
+		{name: "invalid-json", exp: &core.Experiment{Kind: core.StressAttack, Action: core.StressCPUAction, RecoverCommand: "{"}, prepare: noop},
+		{name: "mismatched-action", exp: &core.Experiment{Kind: core.StressAttack, Action: core.StressMemAction, RecoverCommand: valid.RecoverData()}, prepare: noop},
+		{name: "invalid-duration", exp: &core.Experiment{Kind: core.StressAttack, Action: core.StressCPUAction, RecoverCommand: `{"kind":"stress","action":"cpu","duration":"not-a-duration"}`}, prepare: noop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scheduler := NewScheduler(&runStore{}, nil)
+			if err := scheduler.ScheduleRuns(tc.exp, "@every 1h", tc.prepare); err == nil {
+				t.Fatalf("ScheduleRuns accepted invalid case %q", tc.name)
+			}
+			if len(scheduler.Entries()) != 0 {
+				t.Fatalf("invalid schedule registered %d entries", len(scheduler.Entries()))
+			}
+		})
 	}
 }

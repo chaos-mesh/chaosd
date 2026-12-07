@@ -123,11 +123,16 @@ func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environm
 		}
 		return scheduler.RunFuncs{
 			Attack: func() error {
-				defer publishRecovery()
+				var err error
 				if attack, ok := attackType.(earlyRecoveryAttack); ok {
-					return attack.attackWithRecovery(options, env, publishRecovery)
+					err = attack.attackWithRecovery(options, env, publishRecovery)
+				} else {
+					err = attackType.Attack(options, env)
 				}
-				return attackType.Attack(options, env)
+				if err == nil {
+					publishRecovery()
+				}
+				return err
 			},
 			Recover: func() error {
 				return attackType.Recover(core.Experiment{

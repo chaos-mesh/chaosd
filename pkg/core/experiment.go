@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/go-logr/zapr"
+	"github.com/pingcap/log"
 	perr "github.com/pkg/errors"
 )
 
@@ -153,6 +155,9 @@ func DecodeAttackConfig(kind, data string) (AttackConfig, error) {
 	}
 	if kafka, ok := config.(*KafkaCommand); ok && kafka.OriginModeOfFiles == nil {
 		kafka.OriginModeOfFiles = make(map[string]uint32)
+	}
+	if httpConfig, ok := config.(*HTTPAttackConfig); ok && httpConfig.Logger.GetSink() == nil {
+		httpConfig.Logger = zapr.NewLogger(log.L()).WithName("HTTP Attack")
 	}
 	return config, nil
 }

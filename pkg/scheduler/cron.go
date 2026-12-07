@@ -193,6 +193,12 @@ func (r *scheduledRun) publish(data string) error {
 	return r.snapshotErr
 }
 
+func (r *scheduledRun) closeReady() {
+	r.publishOnce.Do(func() {
+		close(r.ready)
+	})
+}
+
 func (r *scheduledRun) record(status string, err error) {
 	failure := errors.Join(err, r.snapshotErr)
 	if failure != nil {
@@ -264,7 +270,11 @@ func (cj *CronJob) runWithSnapshot() {
 		})
 	}
 	attackErr := runSafely(funcs.Attack)
-	_ = r.publish("")
+	if attackErr != nil {
+		r.closeReady()
+	} else {
+		_ = r.publish("")
+	}
 	status := core.RunSuccess
 	if timer != nil && (attackErr == nil || !timer.Stop()) {
 		<-recoveryDone
@@ -310,6 +320,22 @@ func (scheduler *Scheduler) ScheduleRuns(exp *core.Experiment, spec string,
 	prepare func(*core.ExperimentRun, func(string) error) (RunFuncs, error)) error {
 	if _, ok := scheduler.expRunStore.(core.RunRecoveryStore); !ok {
 		return perr.New("experiment run store does not support recovery snapshots")
+	}
+	if exp == nil {
+		return perr.New("scheduled experiment is nil")
+	}
+	if prepare == nil {
+		return perr.New("scheduled run factory is nil")
+	}
+	config, err := core.DecodeAttackConfig(exp.Kind, exp.RecoverCommand)
+	if err != nil {
+		return perr.Wrap(err, "invalid scheduled experiment")
+	}
+	if config.String() != exp.Action {
+		return perr.New("scheduled experiment action does not match recovery command")
+	}
+	if _, err := config.ScheduleDuration(); err != nil {
+		return perr.Wrap(err, "invalid scheduled duration")
 	}
 	cj := &CronJob{scheduler: scheduler, experiment: exp, prepareRun: prepare}
 	entryID, err := scheduler.AddJob(spec, cj)

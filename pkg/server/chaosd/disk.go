@@ -33,7 +33,7 @@ type diskAttack struct{}
 var DiskAttack AttackType = diskAttack{}
 
 func handleDiskAttackOutput(output []byte, err error, c chan any) {
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 		log.Error(string(output), zap.Error(err))
 		c <- err
 	}
@@ -111,16 +111,16 @@ func (diskAttack) Recover(exp core.Experiment, env Environment) error {
 		return err
 	}
 	config := *attackConfig.(*core.DiskAttackConfig)
+	if cmdPool, ok := env.Chaos.CmdPools[exp.Uid]; ok {
+		cmdPool.Close()
+	}
+
 	switch config.Action {
 	case core.DiskFillAction, core.DiskWritePayloadAction:
 		err = os.Remove(config.Path)
 		if err != nil {
 			log.Warn(fmt.Sprintf("recover disk: remove %s failed", config.Path), zap.Error(err))
 		}
-	}
-
-	if cmdPool, ok := env.Chaos.CmdPools[exp.Uid]; ok {
-		cmdPool.Close()
 	}
 
 	return nil

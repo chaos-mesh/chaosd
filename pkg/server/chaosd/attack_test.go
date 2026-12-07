@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -262,5 +263,85 @@ func TestScheduledUserDefinedPublishesBeforeWait(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "recovered")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestScheduledAttackFailureAndPanicSkipRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		panicAttack bool
+		wantMessage string
+	}{
+		{name: "error", wantMessage: "dial failed"},
+		{name: "panic", panicAttack: true, wantMessage: "panicked"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := newRunTestServer(t)
+			options := core.NewKafkaCommand()
+			options.Action = core.KafkaFillAction
+			options.Schedule, options.Duration = "@every 1h", "1ms"
+			recovered := false
+			attack := runTestAttack{
+				attack: func(core.AttackConfig, Environment) error {
+					time.Sleep(15 * time.Millisecond)
+					if tc.panicAttack {
+						panic("boom")
+					}
+					return errors.New("dial failed")
+				},
+				recover: func(core.Experiment, Environment) error {
+					recovered = true
+					return nil
+				},
+			}
+			uid, err := server.ExecuteAttack(attack, options, core.CommandMode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			server.Cron.Entries()[0].Job.Run()
+			if recovered {
+				t.Fatal("recovery executed with unpopulated template after failed attack")
+			}
+			runs, err := server.ExpRun.ListByExperimentUID(context.Background(), uid)
+			if err != nil || len(runs) != 1 {
+				t.Fatalf("runs: %v, %v", runs, err)
+			}
+			if runs[0].Status != core.RunFailed || runs[0].RecoverCommand != "" || !strings.Contains(runs[0].Message, tc.wantMessage) || strings.Contains(runs[0].Message, "invalid run recovery") {
+				t.Fatalf("unexpected run state: %+v", runs[0])
+			}
+		})
+	}
+}
+
+func TestScheduledRunRestoresHTTPConfigLogger(t *testing.T) {
+	opt := core.NewHTTPAttackOption()
+	opt.Action = core.HTTPRequestAction
+	opt.URL = "http://127.0.0.1"
+	config, err := opt.PreProcess()
+	if err != nil {
+		t.Fatal(err)
+	}
+	exp := &core.Experiment{Kind: config.AttackKind(), Action: config.String(), RecoverCommand: config.RecoverData()}
+	var hasSink bool
+	attack := runTestAttack{
+		attack: func(cfg core.AttackConfig, _ Environment) error {
+			httpCfg := cfg.(*core.HTTPAttackConfig)
+			hasSink = httpCfg.Logger.GetSink() != nil
+			httpCfg.Logger.Info("scheduled http attack")
+			return nil
+		},
+		recover: func(core.Experiment, Environment) error { return nil },
+	}
+	factory := scheduledRunFuncs(attack, exp, Environment{})
+	run := exp.NewRun()
+	funcs, err := factory(run, func(data string) error { run.RecoverCommand = data; return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := funcs.Attack(); err != nil {
+		t.Fatal(err)
+	}
+	if !hasSink {
+		t.Fatal("decoded HTTPAttackConfig lost its logger sink")
 	}
 }
