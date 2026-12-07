@@ -18,17 +18,15 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"strings"
 	"syscall"
 
-	"github.com/go-logr/zapr"
-
-	"github.com/chaos-mesh/chaos-mesh/api/v1alpha1"
 	"github.com/chaos-mesh/chaos-mesh/pkg/bpm"
+	"github.com/go-logr/zapr"
 	"github.com/pingcap/log"
 	"github.com/shirou/gopsutil/v4/process"
 	"go.uber.org/zap"
-	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
@@ -42,50 +40,45 @@ const (
 	MEMORYSTRESSORTOOL = "memStress"
 )
 
+func stressCommandArgs(attack *core.StressCommand) (string, []string, error) {
+	var tool string
+	var args []string
+	switch attack.Action {
+	case core.StressCPUAction:
+		tool = CPUSTRESSORTOOL
+		args = []string{
+			"--cpu-load-slice", "10", "--cpu-method", "sqrt",
+			"--cpu", strconv.Itoa(attack.Workers), "--cpu-load", strconv.Itoa(attack.Load),
+		}
+	case core.StressMemAction:
+		tool = MEMORYSTRESSORTOOL
+		args = []string{"--workers", strconv.Itoa(attack.Workers)}
+		if attack.Size != "" {
+			args = append(args, "--size")
+			args = append(args, strings.Fields(attack.Size)...)
+		}
+	default:
+		return "", nil, errors.New("stressors: Invalid value: {}: missing stressors")
+	}
+	if attack.Workers == 0 {
+		return tool, nil, nil
+	}
+	for _, option := range attack.Options {
+		args = append(args, strings.Fields(option)...)
+	}
+	return tool, args, nil
+}
+
 func (stressAttack) Attack(options core.AttackConfig, _ Environment) (err error) {
 	attack := options.(*core.StressCommand)
-	stressors := &v1alpha1.Stressors{}
-	var stressorTool string
-
-	switch attack.Action {
-	case core.StressCPUAction:
-		stressorTool = CPUSTRESSORTOOL
-		stressors.CPUStressor = &v1alpha1.CPUStressor{
-			Workers: attack.Workers,
-			Load:    &attack.Load,
-			Options: attack.Options,
-		}
-	case core.StressMemAction:
-		stressorTool = MEMORYSTRESSORTOOL
-		stressors.MemoryStressor = &v1alpha1.MemoryStressor{
-			Workers: attack.Workers,
-			Size:    attack.Size,
-			Options: attack.Options,
-		}
+	stressorTool, args, err := stressCommandArgs(attack)
+	if err != nil {
+		return err
 	}
 
-	var stressorsStr string
-	switch attack.Action {
-	case core.StressCPUAction:
-		stressorsStr, _, err = stressors.Normalize()
-		if err != nil {
-			return
-		}
-	case core.StressMemAction:
-		_, stressorsStr, err = stressors.Normalize()
-		if err != nil {
-			return
-		}
-	}
+	log.Info("stressors normalize", zap.String("arguments", strings.Join(args, " ")))
 
-	errs := stressors.Validate(nil, field.NewPath("stressors"))
-	if len(errs) > 0 {
-		return errors.New(errs.ToAggregate().Error())
-	}
-
-	log.Info("stressors normalize", zap.String("arguments", stressorsStr))
-
-	cmd := bpm.DefaultProcessBuilder(stressorTool, strings.Fields(stressorsStr)...).
+	cmd := bpm.DefaultProcessBuilder(stressorTool, args...).
 		Build(context.Background())
 
 	// Build will set SysProcAttr.Pdeathsig = syscall.SIGTERM, and so stress-ng will exit while chaosd exit
