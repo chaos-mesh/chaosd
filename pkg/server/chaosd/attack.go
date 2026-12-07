@@ -24,6 +24,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
+	"github.com/chaos-mesh/chaosd/pkg/scheduler"
 )
 
 type Environment struct {
@@ -35,7 +36,7 @@ type Environment struct {
 type AttackType interface {
 	// Attack may add PIDs or original state to options for recovery.
 	// For immediate attacks, ExecuteAttack persists the updated recovery data even if Attack returns an error.
-	// For scheduled attacks, recovery uses the data from the latest completed Attack call.
+	// Scheduled attacks publish an independent recovery snapshot for each run.
 	Attack(options core.AttackConfig, env Environment) error
 	// Recover can get marshaled options data from experiment and recover it.
 	Recover(experiment core.Experiment, env Environment) error
@@ -46,6 +47,10 @@ func (s *Server) newEnvironment(uid string) Environment {
 		AttackUid: uid,
 		Chaos:     s,
 	}
+}
+
+type earlyRecoveryAttack interface {
+	attackWithRecovery(core.AttackConfig, Environment, func()) error
 }
 
 // ExecuteAttack creates an experiment and runs the attack immediately if options.Cron() is empty.
@@ -90,8 +95,7 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 
 	env := s.newEnvironment(uid)
 	if len(options.Cron()) > 0 {
-		attackFunc, recoverFunc := scheduledRunFuncs(attackType, options, exp, env)
-		if err = s.Cron.Schedule(exp, options.Cron(), attackFunc, recoverFunc); err != nil {
+		if err = s.Cron.ScheduleRuns(exp, options.Cron(), scheduledRunFuncs(attackType, exp, env)); err != nil {
 			err = perr.WithStack(err)
 			return
 		}
@@ -104,43 +108,39 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 	return
 }
 
-// scheduledRunFuncs returns the attack and recovery functions for each scheduled run.
-// Attack may add PIDs or original state to options, so the recovery function uses
-// the data captured after the latest completed attack instead of the data stored
-// when the experiment was created.
-func scheduledRunFuncs(attackType AttackType, options core.AttackConfig, exp *core.Experiment, env Environment) (func() error, func() error) {
-	var (
-		lock        sync.Mutex
-		recoverData = exp.RecoverCommand
-	)
-
-	attackFunc := func() error {
-		err := attackType.Attack(options, env)
-		lock.Lock()
-		recoverData = options.RecoverData()
-		lock.Unlock()
-		return err
+func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environment) func(*core.ExperimentRun, func(string) error) (scheduler.RunFuncs, error) {
+	template := exp.RecoverCommand
+	return func(run *core.ExperimentRun, publish func(string) error) (scheduler.RunFuncs, error) {
+		options, err := core.DecodeAttackConfig(exp.Kind, template)
+		if err != nil {
+			return scheduler.RunFuncs{}, err
+		}
+		var once sync.Once
+		publishRecovery := func() {
+			once.Do(func() {
+				_ = publish(options.RecoverData())
+			})
+		}
+		return scheduler.RunFuncs{
+			Attack: func() error {
+				var err error
+				if attack, ok := attackType.(earlyRecoveryAttack); ok {
+					err = attack.attackWithRecovery(options, env, publishRecovery)
+				} else {
+					err = attackType.Attack(options, env)
+				}
+				if err == nil {
+					publishRecovery()
+				}
+				return err
+			},
+			Recover: func() error {
+				return attackType.Recover(core.Experiment{
+					ID: exp.ID, Uid: exp.Uid, CreatedAt: exp.CreatedAt, UpdatedAt: exp.UpdatedAt,
+					Status: exp.Status, Message: exp.Message, Kind: exp.Kind, Action: exp.Action,
+					RecoverCommand: run.RecoverCommand, LaunchMode: exp.LaunchMode,
+				}, env)
+			},
+		}, nil
 	}
-
-	recoverFunc := func() error {
-		lock.Lock()
-		data := recoverData
-		lock.Unlock()
-
-		// Build a new experiment because exp caches the request command decoded from its creation data.
-		return attackType.Recover(core.Experiment{
-			ID:             exp.ID,
-			Uid:            exp.Uid,
-			CreatedAt:      exp.CreatedAt,
-			UpdatedAt:      exp.UpdatedAt,
-			Status:         exp.Status,
-			Message:        exp.Message,
-			Kind:           exp.Kind,
-			Action:         exp.Action,
-			RecoverCommand: data,
-			LaunchMode:     exp.LaunchMode,
-		}, env)
-	}
-
-	return attackFunc, recoverFunc
 }

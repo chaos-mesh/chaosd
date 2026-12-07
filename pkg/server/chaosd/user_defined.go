@@ -14,6 +14,7 @@
 package chaosd
 
 import (
+	"bytes"
 	"os/exec"
 
 	"github.com/pingcap/log"
@@ -27,17 +28,28 @@ type userDefinedAttack struct{}
 
 var UserDefinedAttack AttackType = userDefinedAttack{}
 
-func (userDefinedAttack) Attack(options core.AttackConfig, _ Environment) error {
+func (attack userDefinedAttack) Attack(options core.AttackConfig, env Environment) error {
+	return attack.attackWithRecovery(options, env, nil)
+}
+
+func (userDefinedAttack) attackWithRecovery(options core.AttackConfig, _ Environment, publish func()) error {
 	option := options.(*core.UserDefinedOption)
 	log.Info("attack command", zap.String("command", option.AttackCmd))
 
 	cmd := exec.Command("bash", "-c", option.AttackCmd)
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return errors.Wrap(err, string(output))
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		return errors.Wrap(err, output.String())
 	}
-	if len(output) > 0 {
-		log.Info("attack command", zap.String("output", string(output)))
+	if publish != nil {
+		publish()
+	}
+	if err := cmd.Wait(); err != nil {
+		return errors.Wrap(err, output.String())
+	}
+	if output.Len() > 0 {
+		log.Info("attack command", zap.String("output", output.String()))
 	}
 
 	return nil

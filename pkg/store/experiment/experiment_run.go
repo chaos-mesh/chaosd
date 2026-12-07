@@ -25,13 +25,12 @@ import (
 )
 
 func NewRunStore(db *dbstore.DB) core.ExperimentRunStore {
-	db.AutoMigrate(&core.ExperimentRun{})
-	es := &experimentRunStore{db}
-	return es
+	return &experimentRunStore{db: db, migrationErr: db.AutoMigrate(&core.ExperimentRun{})}
 }
 
 type experimentRunStore struct {
-	db *dbstore.DB
+	db           *dbstore.DB
+	migrationErr error
 }
 
 func (store *experimentRunStore) ListByExperimentID(_ context.Context, id uint) ([]*core.ExperimentRun, error) {
@@ -78,7 +77,27 @@ func (store *experimentRunStore) LatestRun(_ context.Context, id uint) (*core.Ex
 }
 
 func (store *experimentRunStore) NewRun(_ context.Context, expRun *core.ExperimentRun) error {
+	if store.migrationErr != nil {
+		return perr.Wrap(store.migrationErr, "migrate experiment runs")
+	}
 	return store.db.Model(core.ExperimentRun{}).Save(expRun).Error
+}
+
+func (store *experimentRunStore) SaveRecovery(ctx context.Context, runUID, command string) error {
+	if store.migrationErr != nil {
+		return perr.Wrap(store.migrationErr, "migrate experiment runs")
+	}
+	result := store.db.WithContext(ctx).
+		Model(&core.ExperimentRun{}).
+		Where("uid = ?", runUID).
+		Update("recover_command", command)
+	if result.Error != nil {
+		return perr.WithStack(result.Error)
+	}
+	if result.RowsAffected != 1 {
+		return perr.Errorf("save recovery for run %s affected %d rows", runUID, result.RowsAffected)
+	}
+	return nil
 }
 
 func (store *experimentRunStore) Update(_ context.Context, runUID string, status string, message string) error {

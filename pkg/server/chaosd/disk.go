@@ -33,7 +33,7 @@ type diskAttack struct{}
 var DiskAttack AttackType = diskAttack{}
 
 func handleDiskAttackOutput(output []byte, err error, c chan any) {
-	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
 		log.Error(string(output), zap.Error(err))
 		c <- err
 	}
@@ -63,6 +63,14 @@ func handleOutputChannelError(c chan any) error {
 }
 
 func ApplyDiskAttack(options core.AttackConfig, env Environment) error {
+	return applyDiskAttack(options, env, nil)
+}
+
+func (diskAttack) attackWithRecovery(options core.AttackConfig, env Environment, publish func()) error {
+	return applyDiskAttack(options, env, publish)
+}
+
+func applyDiskAttack(options core.AttackConfig, env Environment, publish func()) error {
 	var attackConf *core.DiskAttackConfig
 	var ok bool
 	if attackConf, ok = options.(*core.DiskAttackConfig); !ok {
@@ -74,6 +82,9 @@ func ApplyDiskAttack(options core.AttackConfig, env Environment) error {
 		cmdPool := pkgUtils.NewCommandPools(context.Background(), nil, poolSize)
 		env.Chaos.CmdPools[env.AttackUid] = cmdPool
 		fillDisk(attackConf, cmdPool, NewOutputHandler(handleDiskAttackOutput, outputChan))
+		if publish != nil {
+			publish()
+		}
 		cmdPool.Wait()
 		cmdPool.Close()
 		return handleOutputChannelError(outputChan)
@@ -84,6 +95,9 @@ func ApplyDiskAttack(options core.AttackConfig, env Environment) error {
 		env.Chaos.CmdPools[env.AttackUid] = cmdPool
 
 		applyPayload(attackConf, cmdPool, NewOutputHandler(handleDiskAttackOutput, outputChan))
+		if publish != nil {
+			publish()
+		}
 		cmdPool.Wait()
 		cmdPool.Close()
 		return handleOutputChannelError(outputChan)
@@ -97,16 +111,16 @@ func (diskAttack) Recover(exp core.Experiment, env Environment) error {
 		return err
 	}
 	config := *attackConfig.(*core.DiskAttackConfig)
+	if cmdPool, ok := env.Chaos.CmdPools[exp.Uid]; ok {
+		cmdPool.Close()
+	}
+
 	switch config.Action {
 	case core.DiskFillAction, core.DiskWritePayloadAction:
 		err = os.Remove(config.Path)
 		if err != nil {
 			log.Warn(fmt.Sprintf("recover disk: remove %s failed", config.Path), zap.Error(err))
 		}
-	}
-
-	if cmdPool, ok := env.Chaos.CmdPools[exp.Uid]; ok {
-		cmdPool.Close()
 	}
 
 	return nil
