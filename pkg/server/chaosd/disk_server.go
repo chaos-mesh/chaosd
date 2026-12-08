@@ -17,7 +17,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/pingcap/log"
@@ -148,20 +147,11 @@ func (diskServerAttack) Recover(exp core.Experiment, env Environment) error {
 	if err != nil {
 		return err
 	}
-	config := *attackConfig.(*core.DiskAttackConfig)
-
-	switch config.Action {
-	case core.DiskFillAction, core.DiskWritePayloadAction:
-		err = os.Remove(config.Path)
-		if err != nil {
-			log.Warn(fmt.Sprintf("recover disk: remove %s failed", config.Path), zap.Error(err))
-		}
-	}
-
+	config := attackConfig.(*core.DiskAttackConfig)
 	if cmdPool, ok := env.Chaos.CmdPools[exp.Uid]; ok {
 		log.Info(fmt.Sprintf("stop disk attack,read: %s", config.Path))
 		cmdPool.Close()
 	}
 
-	return nil
+	return removeDiskPayloadFile(config)
 }
