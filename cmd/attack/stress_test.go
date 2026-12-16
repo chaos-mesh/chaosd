@@ -72,3 +72,26 @@ func TestStressAttackMemFlags(t *testing.T) {
 		t.Fatalf("size = %q, want 100M", size)
 	}
 }
+
+func TestStressCPURequiredFlags(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		valid bool
+	}{
+		{[]string{"--load", "50"}, false},
+		{[]string{"--workers", "1"}, false},
+		{[]string{"-l", "50", "-w", "1"}, true},
+	} {
+		var uid string
+		cpu, args, err := NewStressAttackCommand(&uid).Find(append([]string{"cpu"}, tc.args...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cpu.ParseFlags(args); err != nil {
+			t.Fatal(err)
+		}
+		if err := cpu.ValidateRequiredFlags(); (err == nil) != tc.valid {
+			t.Errorf("args %v: expected valid=%t, got %v", tc.args, tc.valid, err)
+		}
+	}
+}

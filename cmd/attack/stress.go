@@ -25,24 +25,26 @@ import (
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
-func NewStressAttackCommand(uid *string) *cobra.Command {
-	options := core.NewStressCommand()
-	dep := fx.Options(
+func stressDependencies(uid *string, options *core.StressCommand) fx.Option {
+	return fx.Options(
 		server.Module,
 		fx.Provide(func() *core.StressCommand {
 			options.UID = *uid
 			return options
 		}),
 	)
+}
 
+func NewStressAttackCommand(uid *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "stress <subcommand>",
 		Short: "Generate CPU or memory stress",
 	}
 
+	cpu, mem := core.NewStressCommand(), core.NewStressCommand()
 	cmd.AddCommand(
-		NewStressCPUCommand(dep, options),
-		NewStressMemCommand(dep, options),
+		NewStressCPUCommand(stressDependencies(uid, cpu), cpu),
+		NewStressMemCommand(stressDependencies(uid, mem), mem),
 	)
 
 	return cmd
@@ -50,7 +52,7 @@ func NewStressAttackCommand(uid *string) *cobra.Command {
 
 func NewStressCPUCommand(dep fx.Option, options *core.StressCommand) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "cpu [options]",
+		Use:   "cpu --load <percent> --workers <count>",
 		Short: "Generate continuous CPU load",
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.StressCPUAction
@@ -59,8 +61,10 @@ func NewStressCPUCommand(dep fx.Option, options *core.StressCommand) *cobra.Comm
 		},
 	}
 
-	cmd.Flags().IntVarP(&options.Load, "load", "l", 10, "CPU load percentage per worker, from 0 to 100")
-	cmd.Flags().IntVarP(&options.Workers, "workers", "w", 1, "Number of stress workers")
+	cmd.Flags().IntVarP(&options.Load, "load", "l", 0, "CPU load percentage per worker, from 1 to 100")
+	cmd.Flags().IntVarP(&options.Workers, "workers", "w", 0, "Number of CPU workers (must be nonzero)")
+	_ = cmd.MarkFlagRequired("load")
+	_ = cmd.MarkFlagRequired("workers")
 	cmd.Flags().StringSliceVarP(&options.Options, "options", "o", []string{}, "Additional stress-ng options, separated by commas")
 
 	return cmd

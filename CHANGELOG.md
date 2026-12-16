@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- CPU stress now requires both `load` (1–100) and `workers` (nonzero) in the CLI and HTTP API. To retain the previous CLI defaults, pass `--load 10 --workers 1`.
+
 ## [1.6.0] - 2026-11-05
 
 ### Changed

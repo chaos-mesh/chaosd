@@ -43,12 +43,20 @@ func (s *StressCommand) Validate() error {
 	if len(s.Action) == 0 {
 		return errors.New("action not provided")
 	}
+	if s.Action == StressCPUAction {
+		if s.Load < 1 || s.Load > 100 {
+			return errors.New("CPU load must be between 1 and 100")
+		}
+		if s.Workers == 0 {
+			return errors.New("CPU workers must be nonzero")
+		}
+	}
 
 	return nil
 }
 
 func (s *StressCommand) CompleteDefaults() {
-	if s.Workers == 0 {
+	if s.Action == StressMemAction && s.Workers == 0 {
 		s.Workers = 1
 	}
 }

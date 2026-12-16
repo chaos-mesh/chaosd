@@ -219,3 +219,50 @@ func TestHostAttackRoute(t *testing.T) {
 	requestAttack(t, router, http.MethodPost, "/api/attack/host",
 		`{"uid":"host-error","action":"shutdown"}`, http.StatusInternalServerError)
 }
+
+type stressRouteAttack struct {
+	delivered core.StressCommand
+}
+
+func (s *stressRouteAttack) Attack(options core.AttackConfig, _ chaosd.Environment) error {
+	s.delivered = *options.(*core.StressCommand)
+	return nil
+}
+
+func (*stressRouteAttack) Recover(core.Experiment, chaosd.Environment) error { return nil }
+
+func TestStressAttackRoute(t *testing.T) {
+	original := chaosd.StressAttack
+	attack := &stressRouteAttack{}
+	chaosd.StressAttack = attack
+	t.Cleanup(func() { chaosd.StressAttack = original })
+	router, _ := newAttackRouter(t)
+	const path = "/api/attack/stress"
+
+	for _, body := range []string{
+		`{"action":"cpu","workers":1}`,
+		`{"action":"cpu","load":50}`,
+		`{"action":"cpu","workers":0,"load":50}`,
+		`{"action":"cpu","workers":1,"load":-1}`,
+		`{"action":"cpu","workers":1,"load":0}`,
+		`{"action":"cpu","workers":1,"load":101}`,
+	} {
+		requestAttack(t, router, http.MethodPost, path, body, http.StatusBadRequest)
+	}
+
+	for _, tc := range []struct {
+		body          string
+		load, workers int
+	}{
+		{`{"action":"cpu","workers":1,"load":1}`, 1, 1},
+		{`{"action":"cpu","workers":-1,"load":100}`, 100, -1},
+		{`{"action":"mem","size":"100MiB"}`, 0, 1},
+		{`{"action":"mem","size":"100MiB","workers":0}`, 0, 1},
+		{`{"action":"mem","size":"100MiB","workers":2}`, 0, 2},
+	} {
+		requestAttack(t, router, http.MethodPost, path, tc.body, http.StatusOK)
+		if got := attack.delivered; got.Load != tc.load || got.Workers != tc.workers {
+			t.Errorf("%s: got load=%d workers=%d", tc.body, got.Load, got.Workers)
+		}
+	}
+}
