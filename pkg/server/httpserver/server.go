@@ -186,7 +186,7 @@ func (s *HttpServer) createNetworkAttack(c *gin.Context) {
 }
 
 // @Summary Create stress attack.
-// @Description Create stress attack.
+// @Description For CPU stress, specify load (1 to 100 percent per worker) and workers (nonzero). Memory stress defaults to one worker.
 // @Tags attack
 // @Produce json
 // @Param request body core.StressCommand true "Request body"
