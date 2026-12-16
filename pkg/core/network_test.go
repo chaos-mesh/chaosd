@@ -152,6 +152,9 @@ func TestNetworkDurationValidation(t *testing.T) {
 		name, action, duration, schedule string
 		invalid                          bool
 	}{
+		{"flood unlimited", NetworkFloodAction, "0", "", false},
+		{"flood negative", NetworkFloodAction, "-1", "", true},
+		{"flood Go duration", NetworkFloodAction, "10s", "", true},
 		{"flood seconds", NetworkFloodAction, "10", "", false},
 		{"flood default", NetworkFloodAction, "99999999", "", false},
 		{"down seconds", NetworkNICDownAction, "10", "", false},
@@ -169,11 +172,42 @@ func TestNetworkDurationValidation(t *testing.T) {
 				Device:        "eth0",
 				IPAddress:     "127.0.0.1",
 				Port:          "5001",
-				BandwidthSpec: &BandwidthSpec{Rate: "1mbps"},
+				Parallel:      1,
+				BandwidthSpec: &BandwidthSpec{Rate: "1M"},
 			}
 			if err := cmd.Validate(); (err != nil) != tc.invalid {
 				t.Errorf("duration=%q schedule=%q: %v", tc.duration, tc.schedule, err)
 			}
 		})
+	}
+}
+
+func TestNetworkRates(t *testing.T) {
+	for _, tc := range []struct {
+		rate             string
+		flood, bandwidth bool
+	}{
+		{"1M", true, false},
+		{"1.5k", true, false},
+		{"100", true, false},
+		{"10M,1M", true, false},
+		{"5kpps", true, false},
+		{"1mbps", false, true},
+		{"2KBps", false, true},
+		{"0bps", false, false},
+		{"0M", false, false},
+		{"1Mpps,2M", false, false},
+		{"16777217tbps", false, false},
+	} {
+		cmd := NewNetworkCommand()
+		cmd.Action, cmd.IPAddress, cmd.Port, cmd.Duration = NetworkFloodAction, "127.0.0.1", "5001", "1"
+		cmd.Rate = tc.rate
+		if err := cmd.Validate(); (err == nil) != tc.flood {
+			t.Errorf("flood rate %q: %v", tc.rate, err)
+		}
+		cmd.Action, cmd.Device, cmd.Limit, cmd.Buffer = NetworkBandwidthAction, "eth0", 1, 1
+		if err := cmd.Validate(); (err == nil) != tc.bandwidth {
+			t.Errorf("bandwidth rate %q: %v", tc.rate, err)
+		}
 	}
 }

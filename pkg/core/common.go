@@ -14,6 +14,9 @@
 package core
 
 import (
+	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pingcap/errors"
@@ -86,4 +89,28 @@ func (config *CommonAttackConfig) Validate() error {
 
 func (config *CommonAttackConfig) GetUID() string {
 	return config.UID
+}
+
+// ParsePercentage parses a positive percentage with a required percent sign.
+func ParsePercentage(value string) (float64, error) {
+	number, ok := strings.CutSuffix(value, "%")
+	percent, err := strconv.ParseFloat(number, 64)
+	if !ok || err != nil || !(percent > 0 && percent <= 100) {
+		return 0, errors.New("expected a percentage greater than 0% and at most 100%")
+	}
+	return percent, nil
+}
+
+func validateConfigFile(path, field string) error {
+	if strings.TrimSpace(path) == "" {
+		return errors.Errorf("%s is required", field)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return errors.Wrap(err, field)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.Errorf("%s must be a regular file", field)
+	}
+	return nil
 }

@@ -64,6 +64,9 @@ func TestHTTPAttackRoute(t *testing.T) {
 	}{
 		{"malformed", "{", http.StatusBadRequest},
 		{"invalid", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"invalid"}`, http.StatusBadRequest},
+		{"missing count", `{"action":"request","url":"http://localhost"}`, http.StatusBadRequest},
+		{"zero count", `{"action":"request","url":"http://localhost","count":0}`, http.StatusBadRequest},
+		{"negative count", `{"action":"request","url":"http://localhost","count":-1}`, http.StatusBadRequest},
 		{"request", fmt.Sprintf(`{"action":"request","url":%q,"count":1,"uid":"http-test"}`, target.URL), http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

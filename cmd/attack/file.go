@@ -19,34 +19,26 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaosd/cmd/server"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 func NewFileAttackCommand(uid *string) *cobra.Command {
-	options := core.NewFileCommand()
-	dep := fx.Options(
-		server.Module,
-		fx.Provide(func() *core.FileCommand {
-			options.UID = *uid
-			return options
-		}),
-	)
-
 	cmd := &cobra.Command{
 		Use:   "file <subcommand>",
 		Short: "Inject file and directory faults",
 	}
 
-	cmd.AddCommand(
-		NewFileCreateCommand(dep, options),
-		NewFileModifyPrivilegeCommand(dep, options),
-		NewFileDeleteCommand(dep, options),
-		NewFileRenameCommand(dep, options),
-		NewFileAppendCommand(dep, options),
-		NewFileReplaceCommand(dep, options),
+	addAttackSubcommands(cmd, core.NewFileCommand, func(options *core.FileCommand) {
+		options.UID = *uid
+	},
+		NewFileCreateCommand,
+		NewFileModifyPrivilegeCommand,
+		NewFileDeleteCommand,
+		NewFileRenameCommand,
+		NewFileAppendCommand,
+		NewFileReplaceCommand,
 	)
 
 	return cmd
@@ -59,13 +51,12 @@ func NewFileCreateCommand(dep fx.Option, options *core.FileCommand) *cobra.Comma
 
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.FileCreateAction
-			options.CompleteDefaults()
 			utils.FxNewAppWithoutLog(dep, fx.Invoke(commonFileAttackFunc)).Run()
 		},
 	}
 
 	cmd.Flags().StringVarP(&options.FileName, "file-name", "f", "", "File path to create (truncates an existing file)")
-	cmd.Flags().StringVarP(&options.DirName, "dir-name", "d", "", "Directory path to create (takes precedence over --file-name)")
+	cmd.Flags().StringVarP(&options.DirName, "dir-name", "d", "", "Directory path to create (mutually exclusive with --file-name)")
 
 	return cmd
 }
@@ -93,13 +84,12 @@ func NewFileDeleteCommand(dep fx.Option, options *core.FileCommand) *cobra.Comma
 
 		Run: func(_ *cobra.Command, _ []string) {
 			options.Action = core.FileDeleteAction
-			options.CompleteDefaults()
 			utils.FxNewAppWithoutLog(dep, fx.Invoke(commonFileAttackFunc)).Run()
 		},
 	}
 
 	cmd.Flags().StringVarP(&options.FileName, "file-name", "f", "", "File path to remove from its original location")
-	cmd.Flags().StringVarP(&options.DirName, "dir-name", "d", "", "Directory path to remove when --file-name is omitted")
+	cmd.Flags().StringVarP(&options.DirName, "dir-name", "d", "", "Directory path to remove (mutually exclusive with --file-name)")
 
 	return cmd
 }
@@ -159,6 +149,7 @@ func NewFileReplaceCommand(dep fx.Option, options *core.FileCommand) *cobra.Comm
 }
 
 func commonFileAttackFunc(options *core.FileCommand, chaos *chaosd.Server) {
+	options.CompleteDefaults()
 	if err := options.Validate(); err != nil {
 		utils.ExitWithError(utils.ExitBadArgs, err)
 	}

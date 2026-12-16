@@ -54,3 +54,30 @@ func TestRedisCacheLimitSelection(t *testing.T) {
 		})
 	}
 }
+
+func TestRedisInputs(t *testing.T) {
+	for _, cmd := range []RedisCommand{
+		{Action: RedisCacheLimitAction},
+		{Action: RedisCacheLimitAction, Percent: "50"},
+		{Action: RedisCacheLimitAction, Percent: "NaN%"},
+		{Action: RedisCacheLimitAction, Percent: "101%"},
+		{Action: RedisCachePenetrationAction, RequestNum: -1},
+		{Action: RedisCacheExpirationAction, Expiration: "-1s"},
+		{Action: RedisCacheExpirationAction, Expiration: "10"},
+	} {
+		cmd.Addr = "localhost:6379"
+		if err := cmd.Validate(); err == nil {
+			t.Errorf("accepted invalid input: %+v", cmd)
+		}
+	}
+	for _, cmd := range []RedisCommand{
+		{Action: RedisCacheLimitAction, CacheSize: "0"},
+		{Action: RedisCacheExpirationAction, Expiration: "0"},
+		{Action: RedisCachePenetrationAction, RequestNum: 1},
+	} {
+		cmd.Addr = "localhost:6379"
+		if err := cmd.Validate(); err != nil {
+			t.Errorf("%+v: %v", cmd, err)
+		}
+	}
+}

@@ -15,6 +15,8 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
+	"time"
 
 	"github.com/pingcap/errors"
 )
@@ -54,23 +56,36 @@ func (r *RedisCommand) Validate() error {
 	if err := r.CommonAttackConfig.Validate(); err != nil {
 		return err
 	}
-	if len(r.Addr) == 0 {
+	if strings.TrimSpace(r.Addr) == "" {
 		return errors.New("addr of redis server is required")
 	}
 	switch r.Action {
+	case RedisSentinelRestartAction, RedisSentinelStopAction:
+		return validateConfigFile(r.Conf, "conf")
 	case RedisCachePenetrationAction:
-		if r.RequestNum == 0 {
-			return errors.New("request-num is required")
+		if r.RequestNum <= 0 {
+			return errors.New("request-num must be positive")
 		}
-
 	case RedisCacheLimitAction:
+		if strings.TrimSpace(r.CacheSize) == "" && r.Percent == "" {
+			return errors.New("cacheSize or percent is required")
+		}
 		if r.CacheSize != "" && r.CacheSize != "0" && r.Percent != "" {
 			return errors.New("only one of cachesize and percent can be set")
 		}
+		if r.Percent != "" {
+			_, err := ParsePercentage(r.Percent)
+			return err
+		}
 	case RedisCacheExpirationAction:
+		if expiration, err := time.ParseDuration(r.Expiration); err != nil || expiration < 0 {
+			return errors.New("expiration must be a non-negative duration")
+		}
 		if r.Option != "" && !ValidOptions[r.Option] {
 			return errors.New("option invalid")
 		}
+	default:
+		return errors.Errorf("unsupported Redis action %s", r.Action)
 	}
 	return nil
 }

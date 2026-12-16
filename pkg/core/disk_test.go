@@ -115,3 +115,28 @@ func TestDiskPreProcessDurationValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestDiskSizeInputs(t *testing.T) {
+	for _, newOption := range []func() *DiskOption{NewDiskOption, NewDiskOptionForServer} {
+		opt := newOption()
+		opt.Action = DiskFillAction
+		dir := t.TempDir()
+		opt.Path, opt.Size = dir, "-1MiB"
+		_, err := opt.PreProcess()
+		assert.Error(t, err)
+		opt.Size = ""
+		for _, percent := range []string{"0%", "-1%", "101%", "50%%"} {
+			opt.Path, opt.Percent = dir, percent
+			_, err := opt.PreProcess()
+			assert.Error(t, err, percent)
+		}
+		for _, percent := range []string{"50", "50%"} {
+			opt.Path, opt.Percent = dir, percent
+			cfg, err := opt.PreProcess()
+			if assert.NoError(t, err, percent) {
+				assert.Equal(t, opt.Kind, cfg.Kind)
+				assert.NotNil(t, cfg.FAllocateOption)
+			}
+		}
+	}
+}

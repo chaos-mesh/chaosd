@@ -378,7 +378,10 @@ func convertUnitToBytes(nu string) (uint64, error) {
 
 			// convert unit to bytes
 			for j := 4 - i; j > 0; j-- {
-				n = n * 1024
+				if n > math.MaxUint64/1024 {
+					return 0, errors.New("bandwidth rate overflows uint64")
+				}
+				n *= 1024
 			}
 
 			return n, nil

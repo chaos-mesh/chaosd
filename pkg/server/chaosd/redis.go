@@ -82,7 +82,7 @@ func (redisAttack) Attack(options core.AttackConfig, env Environment) error {
 
 		var cacheSize string
 		if attack.Percent != "" {
-			percentage, err := strconv.ParseFloat(attack.Percent[0:len(attack.Percent)-1], 64)
+			percentage, err := core.ParsePercentage(attack.Percent)
 			if err != nil {
 				return errors.WithStack(err)
 			}

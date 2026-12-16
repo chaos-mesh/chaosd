@@ -317,6 +317,7 @@ func TestScheduledRunRestoresHTTPConfigLogger(t *testing.T) {
 	opt := core.NewHTTPAttackOption()
 	opt.Action = core.HTTPRequestAction
 	opt.URL = "http://127.0.0.1"
+	opt.Count = 1
 	config, err := opt.PreProcess()
 	if err != nil {
 		t.Fatal(err)

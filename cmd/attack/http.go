@@ -19,32 +19,24 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaosd/cmd/server"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 func NewHTTPAttackCommand(uid *string) *cobra.Command {
-	option := core.NewHTTPAttackOption()
-	dep := fx.Options(
-		server.Module,
-		fx.Provide(func() *core.HTTPAttackOption {
-			option.UID = *uid
-			return option
-		}),
-	)
-
 	cmd := &cobra.Command{
 		Use:   "http <subcommand>",
 		Short: "Inject HTTP faults or send HTTP requests",
 	}
 
-	cmd.AddCommand(
-		NewHTTPAbortCommand(dep, option),
-		NewHTTPDelayCommand(dep, option),
-		NewHTTPConfigCommand(dep, option),
-		NewHTTPRequestCommand(dep, option),
+	addAttackSubcommands(cmd, core.NewHTTPAttackOption, func(options *core.HTTPAttackOption) {
+		options.UID = *uid
+	},
+		NewHTTPAbortCommand,
+		NewHTTPDelayCommand,
+		NewHTTPConfigCommand,
+		NewHTTPRequestCommand,
 	)
 
 	return cmd

@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - CPU stress now requires both `load` (1–100) and `workers` (nonzero) in the CLI and HTTP API. To retain the previous CLI defaults, pass `--load 10 --workers 1`.
+- Memory stress requires a positive size, such as `100MiB` or `25%`. Disk sizes must be positive and fit in a signed 64-bit byte count.
+- HTTP `request` requires a positive `count` in the API. The CLI still defaults to one request.
+- Kafka `io` requires a broker host and port. Redis Sentinel stop and restart require an existing configuration file. File creation and deletion accept exactly one file or directory.
+
+### Fixed
+
+- Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.
+- Default network `flood` to one parallel stream in the API. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.
+- Reject malformed Redis percentages instead of dropping the last digit, and check JVM, file and VM parameters before starting an experiment.
 
 ## [1.6.0] - 2026-11-05
 

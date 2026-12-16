@@ -72,7 +72,7 @@ func NewStressCPUCommand(dep fx.Option, options *core.StressCommand) *cobra.Comm
 
 func NewStressMemCommand(dep fx.Option, options *core.StressCommand) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "mem [options]",
+		Use:   "mem --size <size> [options]",
 		Short: "Allocate and hold memory",
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.StressMemAction
@@ -83,6 +83,7 @@ func NewStressMemCommand(dep fx.Option, options *core.StressCommand) *cobra.Comm
 
 	cmd.Flags().IntVarP(&options.Workers, "workers", "w", 1, "Number of stress workers")
 	cmd.Flags().StringVarP(&options.Size, "size", "s", "", "Total memory to allocate across workers, e.g. 100MiB or 25% of total memory")
+	_ = cmd.MarkFlagRequired("size")
 	cmd.Flags().StringSliceVarP(&options.Options, "options", "o", []string{}, "Additional memStress options, separated by commas")
 
 	return cmd

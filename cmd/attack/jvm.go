@@ -19,38 +19,32 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaosd/cmd/server"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 func NewJVMAttackCommand(uid *string) *cobra.Command {
-	options := core.NewJVMCommand()
-	dep := fx.Options(
-		server.Module,
-		fx.Provide(func() *core.JVMCommand {
-			options.UID = *uid
-			return options
-		}),
-	)
-
 	cmd := &cobra.Command{
 		Use:   "jvm <subcommand>",
 		Short: "Inject faults into a JVM",
 	}
 
-	cmd.PersistentFlags().IntVarP(&options.Port, "port", "", 9288, "Byteman agent port")
-	cmd.PersistentFlags().IntVarP(&options.Pid, "pid", "", 0, "PID of the Java process to attach to")
+	var common core.JVMCommonSpec
+	cmd.PersistentFlags().IntVarP(&common.Port, "port", "", 9288, "Byteman agent port")
+	cmd.PersistentFlags().IntVarP(&common.Pid, "pid", "", 0, "PID of the Java process to attach to")
 
-	cmd.AddCommand(
-		NewJVMLatencyCommand(dep, options),
-		NewJVMReturnCommand(dep, options),
-		NewJVMExceptionCommand(dep, options),
-		NewJVMStressCommand(dep, options),
-		NewJVMGCCommand(dep, options),
-		NewJVMRuleFileCommand(dep, options),
-		NewJVMMySQLCommand(dep, options),
+	addAttackSubcommands(cmd, core.NewJVMCommand, func(options *core.JVMCommand) {
+		options.UID = *uid
+		options.JVMCommonSpec = common
+	},
+		NewJVMLatencyCommand,
+		NewJVMReturnCommand,
+		NewJVMExceptionCommand,
+		NewJVMStressCommand,
+		NewJVMGCCommand,
+		NewJVMRuleFileCommand,
+		NewJVMMySQLCommand,
 	)
 
 	return cmd

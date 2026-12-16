@@ -49,6 +49,9 @@ func NewVMAttackCommand(uid *string) *cobra.Command {
 }
 
 func vmAttack(options *core.VMOption, chaos *chaosd.Server) {
+	if err := options.Validate(); err != nil {
+		utils.ExitWithError(utils.ExitBadArgs, err)
+	}
 	uid, err := chaos.ExecuteAttack(chaosd.VMAttack, options, core.CommandMode)
 	if err != nil {
 		utils.ExitWithError(utils.ExitError, err)

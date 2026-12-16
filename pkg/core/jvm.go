@@ -176,12 +176,24 @@ type BytemanTemplateSpec struct {
 }
 
 func (j *JVMCommand) Validate() error {
-	if j.Pid == 0 {
-		return errors.New("pid can't be 0")
+	if err := j.CommonAttackConfig.Validate(); err != nil {
+		return err
+	}
+	if j.Pid <= 0 {
+		return errors.New("pid must be positive")
+	}
+	if j.Port < 1 || j.Port > 65535 {
+		return errors.New("port must be between 1 and 65535")
 	}
 
 	switch j.Action {
 	case JVMStressAction:
+		if j.CPUCount < 0 {
+			return errors.New("cpu-count cannot be negative")
+		}
+		if j.MemoryType != "" && j.MemoryType != "heap" && j.MemoryType != "stack" {
+			return errors.New("mem-type must be heap or stack")
+		}
 		if j.CPUCount == 0 && len(j.MemoryType) == 0 {
 			return errors.New("must set one of cpu-count and mem-type when action is 'stress'")
 		}
@@ -199,6 +211,15 @@ func (j *JVMCommand) Validate() error {
 		if len(j.Method) == 0 {
 			return errors.New("method not provided")
 		}
+		if j.Action == JVMLatencyAction && j.LatencyDuration <= 0 {
+			return errors.New("latency must be positive")
+		}
+		if j.Action == JVMExceptionAction && j.ThrowException == "" {
+			return errors.New("exception is required")
+		}
+		if j.Action == JVMReturnAction && j.ReturnValue == "" {
+			return errors.New("return value is required")
+		}
 	case JVMRuleFileAction:
 		if len(j.RuleFile) == 0 {
 			return errors.New("rule file not provided")
@@ -208,8 +229,11 @@ func (j *JVMCommand) Validate() error {
 			return errors.New("rule data not provide")
 		}
 	case JVMMySQLAction:
-		if len(j.MySQLConnectorVersion) == 0 {
-			return errors.New("MySQL connector version not provided")
+		if j.MySQLConnectorVersion != "5" && j.MySQLConnectorVersion != "8" {
+			return errors.New("MySQL connector version must be 5 or 8")
+		}
+		if j.LatencyDuration < 0 {
+			return errors.New("latency cannot be negative")
 		}
 		if len(j.ThrowException) == 0 && j.LatencyDuration == 0 {
 			return errors.New("must set one of exception or latency")
@@ -217,7 +241,7 @@ func (j *JVMCommand) Validate() error {
 	case "":
 		return errors.New("action not provided")
 	default:
-		return errors.Errorf("action %s not supported, action can be 'latency', 'exception', 'return', 'stress', 'gc', 'rule-file' of 'rule-data'", j.Action)
+		return errors.Errorf("action %s not supported", j.Action)
 	}
 
 	return nil

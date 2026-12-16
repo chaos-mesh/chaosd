@@ -159,6 +159,9 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 		if o.URL == "" {
 			return nil, errors.New("URL is required")
 		}
+		if o.Count <= 0 {
+			return nil, errors.New("request count must be positive")
+		}
 	default:
 		return nil, errors.Errorf("unsupported action: %s", o.Action)
 	}
