@@ -216,6 +216,10 @@ func (n *NetworkCommand) validNetworkPartition() error {
 }
 
 func (n *NetworkCommand) validNetworkDNS() error {
+	if !n.NeedApplyDNSServer() && !n.NeedApplyEtcHosts() {
+		return errors.New("specify dns-server or both dns-domain-name and dns-ip")
+	}
+
 	if !utils.CheckIPs(n.DNSServer) {
 		return errors.Errorf("server addresse %s not valid", n.DNSServer)
 	}
@@ -336,8 +340,6 @@ func (n *NetworkCommand) CompleteDefaults() {
 		n.setDefaultForNetworkDelay()
 	case NetworkLossAction:
 		n.setDefaultForNetworkLoss()
-	case NetworkDNSAction:
-		n.setDefaultForNetworkDNS()
 	case NetworkDuplicateAction:
 		n.setDefaultForNetworkDuplicate()
 	case NetworkCorruptAction:
@@ -370,12 +372,6 @@ func (n *NetworkCommand) setDefaultForNetworkDuplicate() {
 func (n *NetworkCommand) setDefaultForNetworkCorrupt() {
 	if len(n.Correlation) == 0 {
 		n.Correlation = "0"
-	}
-}
-
-func (n *NetworkCommand) setDefaultForNetworkDNS() {
-	if len(n.DNSServer) == 0 {
-		n.DNSServer = "123.123.123.123"
 	}
 }
 

@@ -314,6 +314,9 @@ func TestAttackInputRoutes(t *testing.T) {
 	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":"1mbps","limit":1,"buffer":1`
 	write := fmt.Sprintf(`{"action":"write-payload","path":%q,"size":"1M"`, t.TempDir())
 	for _, tc := range []struct{ kind, body string }{
+		{"network", `{"action":"dns","dns-domain-name":"example.test"}`},
+		{"network", `{"action":"dns","dns-ip":"192.0.2.1","dns-server":"192.0.2.2"}`},
+		{"network", `{"action":"dns"}`},
 		{"network", flood + `,"parallel":0}`},
 		{"network", `{"action":"down","device":"eth0","duration":"abc"}`},
 		{"network", `{"action":"delay","device":"eth0","latency":"-1ms"}`},
@@ -339,6 +342,7 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":-1}`},
 	} {
 		t.Run(tc.kind+"/"+tc.body, func(t *testing.T) {
+			attack.delivered = nil
 			requestAttack(t, router, http.MethodPost, "/api/attack/"+tc.kind, tc.body, http.StatusBadRequest)
 			if attack.delivered != nil {
 				t.Fatalf("invalid input reached dispatch: %+v", attack.delivered)
@@ -350,6 +354,9 @@ func TestAttackInputRoutes(t *testing.T) {
 		attack.delivered = nil
 		requestAttack(t, router, http.MethodPost, "/api/attack/"+kind, body, http.StatusOK)
 		return attack.delivered
+	}
+	if cmd := post("network", `{"action":"dns","dns-domain-name":"example.test","dns-ip":"192.0.2.1"}`).(*core.NetworkCommand); cmd.DNSServer != "" {
+		t.Errorf("hosts mapping also set DNS server %q", cmd.DNSServer)
 	}
 	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 {
 		t.Errorf("parallel = %d", cmd.Parallel)

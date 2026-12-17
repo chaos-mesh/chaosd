@@ -72,6 +72,9 @@ type IptablesRule struct {
 	Experiment string `gorm:"index" json:"experiment"`
 
 	Protocol string `json:"protocol"`
+	Target   string `json:"target"`
+	Device   string `json:"device"`
+	TCPFlags string `json:"tcp-flags"`
 }
 
 func (i *IptablesRule) ToChain() *pb.Chain {
@@ -79,7 +82,10 @@ func (i *IptablesRule) ToChain() *pb.Chain {
 		Name:      i.Name,
 		Ipsets:    strings.Split(i.IPSets, ","),
 		Direction: pb.Chain_Direction(pb.Chain_Direction_value[i.Direction]),
-		Target:    "DROP",
+		Target:    i.Target,
+		Device:    i.Device,
+		Protocol:  i.Protocol,
+		TcpFlags:  i.TCPFlags,
 	}
 
 	return ch
@@ -124,6 +130,7 @@ type TCRule struct {
 
 func (t *TCRule) ToTC() (*pb.Tc, error) {
 	tc := &pb.Tc{
+		Device:     t.Device,
 		Ipset:      t.IPSet,
 		Protocol:   t.Protocal,
 		SourcePort: t.SourcePort,

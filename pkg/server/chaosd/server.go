@@ -15,6 +15,7 @@ package chaosd
 
 import (
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon"
+	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
 
 	"github.com/chaos-mesh/chaosd/pkg/config"
 	"github.com/chaos-mesh/chaosd/pkg/core"
@@ -30,7 +31,7 @@ type Server struct {
 	iptablesRule core.IptablesRuleStore
 	tcRule       core.TCRuleStore
 	conf         *config.Config
-	svr          *chaosdaemon.DaemonServer
+	svr          pb.ChaosDaemonServer
 
 	CmdPools map[string]*utils.CommandPools
 }

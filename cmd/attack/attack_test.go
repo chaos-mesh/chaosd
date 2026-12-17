@@ -40,6 +40,7 @@ func TestSubcommandDefaults(t *testing.T) {
 		{"kafka", "fill", "size", "4096"},
 		{"kafka", "flood", "size", "1024"},
 		{"kafka", "fill", "config", "/etc/kafka/server.properties"},
+		{"network", "dns", "dns-server", ""},
 		{"network", "down", "duration", ""},
 		{"network", "flood", "duration", "99999999"},
 		{"network", "flood", "parallel", "1"},

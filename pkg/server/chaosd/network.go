@@ -15,6 +15,7 @@ package chaosd
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -38,26 +40,23 @@ import (
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
 
-type networkAttack struct{}
+type networkAttack struct{ hostsPath string }
 
-var NetworkAttack AttackType = networkAttack{}
+var NetworkAttack AttackType = networkAttack{hostsPath: "/etc/hosts"}
 
-func (networkAttack) Attack(options core.AttackConfig, env Environment) (err error) {
+func (n networkAttack) Attack(options core.AttackConfig, env Environment) error {
 	attack := options.(*core.NetworkCommand)
-	var (
-		ipsetName string
-	)
 
 	switch attack.Action {
 	case core.NetworkDNSAction:
 		if attack.NeedApplyEtcHosts() {
-			if err = env.Chaos.applyEtcHosts(attack, env.AttackUid, env); err != nil {
+			if err := n.applyEtcHosts(attack, env.AttackUid); err != nil {
 				return perrors.WithStack(err)
 			}
 		}
 
 		if attack.NeedApplyDNSServer() {
-			if err = env.Chaos.updateDNSServer(attack); err != nil {
+			if err := env.Chaos.updateDNSServer(attack); err != nil {
 				return perrors.WithStack(err)
 			}
 		}
@@ -66,21 +65,7 @@ func (networkAttack) Attack(options core.AttackConfig, env Environment) (err err
 		return env.Chaos.applyPortOccupied(attack)
 
 	case core.NetworkDelayAction, core.NetworkLossAction, core.NetworkCorruptAction, core.NetworkDuplicateAction, core.NetworkBandwidthAction, core.NetworkPartitionAction:
-		if attack.NeedApplyIPSet() {
-			ipsetName, err = env.Chaos.applyIPSet(attack, env.AttackUid)
-			if err != nil {
-				return perrors.WithStack(err)
-			}
-		}
-
-		if err = env.Chaos.applyIptables(attack, ipsetName, env.AttackUid); err != nil {
-			return perrors.WithStack(err)
-		}
-
-		// Because some tcs add filter iptables which will not be stored in the DB, we must re-apply these tcs to add the iptables.
-		if err = env.Chaos.applyTC(attack, ipsetName, env.AttackUid); err != nil {
-			return perrors.WithStack(err)
-		}
+		return env.Chaos.applyNetworkRules(attack, env.AttackUid)
 
 	case core.NetworkNICDownAction:
 		duration, err := attack.NICDownDuration()
@@ -110,17 +95,59 @@ func (networkAttack) Attack(options core.AttackConfig, env Environment) (err err
 	return nil
 }
 
-func (s *Server) applyIPSet(attack *core.NetworkCommand, uid string) (string, error) {
-	ipset, err := attack.ToIPSet(fmt.Sprintf("chaos-%.16s", uid))
+func ipsetName(attack *core.NetworkCommand, uid string) string {
+	if attack.NeedApplyIPSet() {
+		return fmt.Sprintf("chaos-%.16s", uid)
+	}
+	return ""
+}
+
+func (s *Server) applyNetworkRules(attack *core.NetworkCommand, uid string) error {
+	chains, err := s.savedChains("")
 	if err != nil {
-		return "", perrors.WithStack(err)
+		return err
+	}
+	ipset := ipsetName(attack, uid)
+	var newTC *pb.Tc
+	if attack.NeedApplyTC() {
+		newTC, err = attack.ToTC(ipset)
+		if err != nil {
+			return perrors.WithStack(err)
+		}
+	}
+	tcs, err := s.replayTCs("", newTC)
+	if err != nil {
+		return err
+	}
+	if ipset != "" {
+		if err := s.applyIPSet(attack, ipset, uid); err != nil {
+			return err
+		}
+	}
+	if err := s.applyIptables(attack, ipset, uid, chains); err != nil {
+		return err
+	}
+	// Replacing iptables chains also clears the filters installed by SetTcs.
+	if _, err := s.svr.SetTcs(context.Background(), &pb.TcsRequest{Tcs: tcs}); err != nil {
+		return perrors.WithStack(err)
+	}
+	if newTC != nil {
+		return s.saveTC(attack, newTC, uid)
+	}
+	return nil
+}
+
+func (s *Server) applyIPSet(attack *core.NetworkCommand, name, uid string) error {
+	ipset, err := attack.ToIPSet(name)
+	if err != nil {
+		return perrors.WithStack(err)
 	}
 
 	if _, err := s.svr.FlushIPSets(context.Background(), &pb.IPSetsRequest{
 		Ipsets:  []*pb.IPSet{ipset},
 		EnterNS: false,
 	}); err != nil {
-		return "", perrors.WithStack(err)
+		return perrors.WithStack(err)
 	}
 
 	if err := s.ipsetRule.Set(context.Background(), &core.IPSetRule{
@@ -128,19 +155,71 @@ func (s *Server) applyIPSet(attack *core.NetworkCommand, uid string) (string, er
 		Cidrs:      strings.Join(ipset.Cidrs, ","),
 		Experiment: uid,
 	}); err != nil {
-		return "", perrors.WithStack(err)
-	}
-
-	return ipset.Name, nil
-}
-
-func (s *Server) applyIptables(attack *core.NetworkCommand, ipset, uid string) error {
-	iptables, err := s.iptablesRule.List(context.Background())
-	if err != nil {
 		return perrors.WithStack(err)
 	}
-	chains := core.IptablesRuleList(iptables).ToChains()
 
+	return nil
+}
+
+// List returns newest first for search. Replay in insertion order so TCP
+// exceptions still precede the corresponding DROP, even for tied timestamps.
+func (s *Server) savedChains(exclude string) ([]*pb.Chain, error) {
+	rules, err := s.iptablesRule.List(context.Background())
+	if err != nil {
+		return nil, perrors.WithStack(err)
+	}
+	rules = slices.DeleteFunc(rules, func(r *core.IptablesRule) bool { return exclude != "" && r.Experiment == exclude })
+	slices.SortFunc(rules, func(a, b *core.IptablesRule) int { return cmp.Compare(a.ID, b.ID) })
+
+	// Older rows lack target, device and TCP flags. Only use the original
+	// command when it accounts for the stored chains in their entirety.
+	legacy := make(map[string]core.IptablesRuleList)
+	for _, rule := range rules {
+		if rule.Target == "" {
+			legacy[rule.Experiment] = append(legacy[rule.Experiment], rule)
+		}
+	}
+	for uid, rows := range legacy {
+		if err := s.restoreLegacyChains(uid, rows); err != nil {
+			return nil, perrors.Annotatef(err, "cannot reconstruct iptables rules for experiment %s", uid)
+		}
+	}
+	return core.IptablesRuleList(rules).ToChains(), nil
+}
+
+func (s *Server) restoreLegacyChains(uid string, rows core.IptablesRuleList) error {
+	exp, err := s.expStore.FindByUid(context.Background(), uid)
+	if err != nil {
+		return err
+	}
+	config, err := exp.GetRequestCommand()
+	if err != nil {
+		return err
+	}
+	cmd, ok := config.(*core.NetworkCommand)
+	if !ok || !cmd.NeedAdditionalChains() || cmd.Device == "" {
+		return errors.New("missing network configuration")
+	}
+	ipset := ipsetName(cmd, uid)
+	chains, err := cmd.AdditionalChain(ipset, cmd.Device, uid)
+	if err != nil {
+		return err
+	}
+	if len(chains) != len(rows) {
+		return errors.New("incomplete chain list")
+	}
+	for i, ch := range chains {
+		r := rows[i]
+		if r.Name != ch.Name || r.Direction != ch.Direction.String() || r.Protocol != ch.Protocol || r.IPSets != ipset {
+			return errors.New("chain does not match saved configuration")
+		}
+		r.Target, r.Device, r.TCPFlags = ch.Target, ch.Device, ch.TcpFlags
+	}
+	return nil
+}
+
+func (s *Server) applyIptables(attack *core.NetworkCommand, ipset, uid string, chains []*pb.Chain) error {
+	var err error
 	var newChains []*pb.Chain
 	// Presently, only partition and delay with `accept-tcp-flags` need to add additional chains
 	if attack.NeedAdditionalChains() {
@@ -164,6 +243,9 @@ func (s *Server) applyIptables(attack *core.NetworkCommand, ipset, uid string) e
 			IPSets:     strings.Join(newChain.Ipsets, ","),
 			Direction:  pb.Chain_Direction_name[int32(newChain.Direction)],
 			Protocol:   newChain.Protocol,
+			Target:     newChain.Target,
+			Device:     newChain.Device,
+			TCPFlags:   newChain.TcpFlags,
 			Experiment: uid,
 		}); err != nil {
 			return perrors.WithStack(err)
@@ -173,35 +255,37 @@ func (s *Server) applyIptables(attack *core.NetworkCommand, ipset, uid string) e
 	return nil
 }
 
-func (s *Server) applyTC(attack *core.NetworkCommand, ipset string, uid string) error {
-	tcRules, err := s.tcRule.FindByDevice(context.Background(), attack.Device)
+// SetTcs flushes every interface before grouping the supplied rules by device.
+func (s *Server) replayTCs(exclude string, add *pb.Tc) ([]*pb.Tc, error) {
+	rules, err := s.tcRule.List(context.Background())
 	if err != nil {
-		return perrors.WithStack(err)
+		return nil, perrors.WithStack(err)
 	}
-
-	tcs, err := core.TCRuleList(tcRules).ToTCs()
+	rules = slices.DeleteFunc(rules, func(r *core.TCRule) bool { return exclude != "" && r.Experiment == exclude })
+	slices.SortFunc(rules, func(a, b *core.TCRule) int { return cmp.Compare(a.ID, b.ID) })
+	tcs, err := core.TCRuleList(rules).ToTCs()
 	if err != nil {
-		return perrors.WithStack(err)
+		return nil, err
 	}
-
-	var newTC *pb.Tc
-	if attack.NeedApplyTC() {
-		newTC, err = attack.ToTC(ipset)
-		if err != nil {
-			return perrors.WithStack(err)
+	if add != nil {
+		tcs = append(tcs, add)
+	}
+	// The daemon reuses TC-TABLES-0 on every device with filters,
+	// but iptables chains share a namespace. Reject collisions before flushing.
+	var filtered *pb.Tc
+	for _, tc := range tcs {
+		if tc.Ipset == "" && tc.Protocol == "" && tc.SourcePort == "" && tc.EgressPort == "" {
+			continue
 		}
-
-		tcs = append(tcs, newTC)
+		if filtered != nil && filtered.Device != tc.Device {
+			return nil, perrors.Errorf("cannot combine filtered traffic control on %q and %q", filtered.Device, tc.Device)
+		}
+		filtered = tc
 	}
+	return tcs, nil
+}
 
-	if _, err := s.svr.SetTcs(context.Background(), &pb.TcsRequest{Tcs: tcs, EnterNS: false}); err != nil {
-		return perrors.WithStack(err)
-	}
-
-	if !attack.NeedApplyTC() {
-		return nil
-	}
-
+func (s *Server) saveTC(attack *core.NetworkCommand, newTC *pb.Tc, uid string) error {
 	tc := &core.TcParameter{
 		Device: attack.Device,
 	}
@@ -260,14 +344,14 @@ func (s *Server) applyTC(attack *core.NetworkCommand, ipset string, uid string) 
 	return nil
 }
 
-func (s *Server) applyEtcHosts(attack *core.NetworkCommand, uid string, env Environment) error {
+func (n networkAttack) applyEtcHosts(attack *core.NetworkCommand, uid string) error {
 	recoverFlag := true
-	cmd := "mv /etc/hosts /etc/hosts.chaosd." + uid + " && touch /etc/hosts"
-	backupCmd := exec.Command("/bin/bash", "-c", cmd) // #nosec
+	backup := n.hostsPath + ".chaosd." + uid
+	backupCmd := exec.Command("/bin/bash", "-c", `mv "$1" "$2" && touch "$1"`, "backup", n.hostsPath, backup)
 
 	defer func() {
 		if recoverFlag {
-			if err := env.Chaos.recoverEtcHosts(attack, uid); err != nil {
+			if err := n.recoverEtcHosts(uid); err != nil {
 				log.Error("Error recover env: %s\n", zap.Error(err))
 			}
 		}
@@ -279,7 +363,7 @@ func (s *Server) applyEtcHosts(attack *core.NetworkCommand, uid string, env Envi
 		return perrors.WithStack(err)
 	}
 
-	fileBytes, err := os.ReadFile("/etc/hosts.chaosd." + uid) // #nosec
+	fileBytes, err := os.ReadFile(backup) // #nosec
 	if err != nil {
 		return perrors.WithStack(err)
 	}
@@ -302,7 +386,7 @@ func (s *Server) applyEtcHosts(attack *core.NetworkCommand, uid string, env Envi
 		return perrors.WithStack(err)
 	}
 
-	fd, err := os.OpenFile("/etc/hosts", os.O_RDWR|os.O_APPEND, 0600)
+	fd, err := os.OpenFile(n.hostsPath, os.O_RDWR|os.O_APPEND, 0600)
 	if err != nil {
 		return perrors.WithStack(err)
 	}
@@ -377,7 +461,7 @@ func (s *Server) applyFlood(attack *core.NetworkCommand) error {
 	return nil
 }
 
-func (networkAttack) Recover(exp core.Experiment, env Environment) error {
+func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
 	config, err := exp.GetRequestCommand()
 	if err != nil {
 		return err
@@ -386,26 +470,27 @@ func (networkAttack) Recover(exp core.Experiment, env Environment) error {
 
 	switch attack.Action {
 	case core.NetworkDNSAction:
+		// v1.0 serialized the Go field names. Read those only for recovery,
+		// without applying defaults to either snapshot format.
+		if !attack.NeedApplyEtcHosts() && !attack.NeedApplyDNSServer() {
+			var legacy struct{ DNSServer, DNSHost, DNSIP string }
+			if err := json.Unmarshal([]byte(exp.RecoverCommand), &legacy); err != nil {
+				return err
+			}
+			attack.DNSServer, attack.DNSDomainName, attack.DNSIp = legacy.DNSServer, legacy.DNSHost, legacy.DNSIP
+		}
 		if attack.NeedApplyEtcHosts() {
-			if err := env.Chaos.recoverEtcHosts(attack, env.AttackUid); err != nil {
+			if err := n.recoverEtcHosts(env.AttackUid); err != nil {
 				return perrors.WithStack(err)
 			}
 		}
-		return env.Chaos.recoverDNSServer(attack)
+		if attack.NeedApplyDNSServer() {
+			return env.Chaos.recoverDNSServer(attack)
+		}
 	case core.NetworkPortOccupiedAction:
 		return env.Chaos.recoverPortOccupied(attack, env.AttackUid)
 	case core.NetworkDelayAction, core.NetworkLossAction, core.NetworkCorruptAction, core.NetworkDuplicateAction, core.NetworkPartitionAction, core.NetworkBandwidthAction:
-		if err := env.Chaos.recoverIPSet(env.AttackUid); err != nil {
-			return perrors.WithStack(err)
-		}
-
-		if err := env.Chaos.recoverIptables(env.AttackUid); err != nil {
-			return perrors.WithStack(err)
-		}
-
-		if err := env.Chaos.recoverTC(env.AttackUid, attack.Device); err != nil {
-			return perrors.WithStack(err)
-		}
+		return env.Chaos.recoverNetworkRules(env.AttackUid)
 	case core.NetworkNICDownAction:
 		return env.Chaos.recoverNICDown(attack)
 	case core.NetworkFloodAction:
@@ -414,56 +499,30 @@ func (networkAttack) Recover(exp core.Experiment, env Environment) error {
 	return nil
 }
 
-func (s *Server) recoverIPSet(uid string) error {
-	if err := s.ipsetRule.DeleteByExperiment(context.Background(), uid); err != nil {
-		return perrors.WithStack(err)
-	}
-
-	return nil
-}
-
-func (s *Server) recoverIptables(uid string) error {
-	if err := s.iptablesRule.DeleteByExperiment(context.Background(), uid); err != nil {
-		return perrors.WithStack(err)
-	}
-
-	iptables, err := s.iptablesRule.List(context.Background())
+func (s *Server) recoverNetworkRules(uid string) error {
+	tcs, err := s.replayTCs(uid, nil)
 	if err != nil {
-		return perrors.WithStack(err)
+		return err
 	}
-
-	chains := core.IptablesRuleList(iptables).ToChains()
-
-	if _, err := s.svr.SetIptablesChains(context.Background(), &pb.IptablesChainsRequest{
-		Chains:  chains,
-		EnterNS: false,
-	}); err != nil {
-		return perrors.WithStack(err)
-	}
-
-	return nil
-}
-
-func (s *Server) recoverTC(uid string, device string) error {
-	if err := s.tcRule.DeleteByExperiment(context.Background(), uid); err != nil {
-		return perrors.WithStack(err)
-	}
-
-	tcRules, err := s.tcRule.FindByDevice(context.Background(), device)
+	chains, err := s.savedChains(uid)
 	if err != nil {
-		return perrors.WithStack(err)
+		return err
 	}
 
-	tcs, err := core.TCRuleList(tcRules).ToTCs()
-	if err != nil {
+	ctx := context.Background()
+	if _, err := s.svr.SetIptablesChains(ctx, &pb.IptablesChainsRequest{Chains: chains}); err != nil {
 		return perrors.WithStack(err)
 	}
-
-	if _, err := s.svr.SetTcs(context.Background(), &pb.TcsRequest{Tcs: tcs, EnterNS: false}); err != nil {
+	if _, err := s.svr.SetTcs(ctx, &pb.TcsRequest{Tcs: tcs}); err != nil {
 		return perrors.WithStack(err)
 	}
-
-	return nil
+	if err := s.iptablesRule.DeleteByExperiment(ctx, uid); err != nil {
+		return perrors.WithStack(err)
+	}
+	if err := s.tcRule.DeleteByExperiment(ctx, uid); err != nil {
+		return perrors.WithStack(err)
+	}
+	return s.ipsetRule.DeleteByExperiment(ctx, uid)
 }
 
 func (s *Server) updateDNSServer(attack *core.NetworkCommand) error {
@@ -575,9 +634,8 @@ func (s *Server) recoverPortOccupied(attack *core.NetworkCommand, _ string) erro
 	return nil
 }
 
-func (s *Server) recoverEtcHosts(_ *core.NetworkCommand, uid string) error {
-	cmd := "mv /etc/hosts.chaosd." + uid + " /etc/hosts"
-	recoverCmd := exec.Command("/bin/bash", "-c", cmd) // #nosec
+func (n networkAttack) recoverEtcHosts(uid string) error {
+	recoverCmd := exec.Command("mv", n.hostsPath+".chaosd."+uid, n.hostsPath)
 	stdout, err := recoverCmd.CombinedOutput()
 	if err != nil {
 		log.Error(recoverCmd.String()+string(stdout), zap.Error(err))
