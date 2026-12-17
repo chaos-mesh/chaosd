@@ -342,8 +342,9 @@ type BandwidthSpec struct {
 // for traffic control with the tc command.
 // http://man7.org/linux/man-pages/man8/tc-tbf.8.html
 func (in *BandwidthSpec) ToTbf() (*pb.Tbf, error) {
-	rate, err := convertUnitToBytes(in.Rate)
-
+	// Rebuild saved rules with the original uint64 wraparound, even for rates
+	// that would now be rejected when creating a new experiment.
+	rate, err := convertUnitToBytes(in.Rate, false)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +363,7 @@ func (in *BandwidthSpec) ToTbf() (*pb.Tbf, error) {
 	return tbf, nil
 }
 
-func convertUnitToBytes(nu string) (uint64, error) {
+func convertUnitToBytes(nu string, checkOverflow bool) (uint64, error) {
 	// normalize input
 	s := strings.ToLower(strings.TrimSpace(nu))
 
@@ -378,7 +379,7 @@ func convertUnitToBytes(nu string) (uint64, error) {
 
 			// convert unit to bytes
 			for j := 4 - i; j > 0; j-- {
-				if n > math.MaxUint64/1024 {
+				if checkOverflow && n > math.MaxUint64/1024 {
 					return 0, errors.New("bandwidth rate overflows uint64")
 				}
 				n *= 1024

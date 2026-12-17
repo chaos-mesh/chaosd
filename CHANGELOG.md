@@ -16,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.
-- Default network `flood` to one parallel stream in the API. Scheduled floods accept durations such as `1m`, while immediate floods use seconds. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.
+- Default network `flood` to one parallel stream in the API. Scheduled floods accept durations such as `1m`, while immediate floods use seconds and allow `0` for an unlimited run. Positive durations must be at least 10 ms. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.
 - Reject malformed Redis percentages instead of dropping the last digit, and check JVM, file and VM parameters before starting an experiment.
 
 ## [1.6.0] - 2026-11-05

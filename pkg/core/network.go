@@ -154,7 +154,7 @@ func (n *NetworkCommand) validNetworkBandwidth() error {
 	if n.BandwidthSpec == nil || n.Limit == 0 || n.Buffer == 0 {
 		return errors.New("bandwidth requires a positive limit and buffer")
 	}
-	if rate, err := convertUnitToBytes(n.Rate); err != nil || rate == 0 {
+	if rate, err := convertUnitToBytes(n.Rate, true); err != nil || rate == 0 {
 		return errors.New("bandwidth rate must be positive with a bps, kbps, mbps, gbps or tbps suffix")
 	}
 	// Cobra binds these flags to preallocated zero values.
@@ -285,16 +285,19 @@ func (n *NetworkCommand) validNetworkFlood() error {
 
 // IperfDuration returns seconds for iperf without changing the scheduler's duration.
 func (n *NetworkCommand) IperfDuration() (string, error) {
+	// iperf 2 truncates positive durations to whole centiseconds.
+	const minDuration = 10 * time.Millisecond
 	if n.Cron() != "" {
 		duration, err := n.ScheduleDuration()
-		if err != nil || duration == nil || *duration <= 0 {
-			return "", errors.New("scheduled flood requires a positive duration, e.g. 10s")
+		if err != nil || duration == nil || *duration < minDuration {
+			return "", errors.New("scheduled flood duration must be at least 10ms")
 		}
 		return strconv.FormatFloat(duration.Seconds(), 'f', -1, 64), nil
 	}
 	// iperf uses zero seconds for an unlimited run.
-	if _, err := strconv.ParseFloat(n.Duration, 64); err != nil || !iperfNumber.MatchString(n.Duration) {
-		return "", errors.New("flood duration must be a non-negative number of seconds")
+	seconds, err := strconv.ParseFloat(n.Duration, 64)
+	if err != nil || !iperfNumber.MatchString(n.Duration) || (seconds > 0 && seconds < minDuration.Seconds()) {
+		return "", errors.New("flood duration must be 0 (unlimited) or at least 0.01 seconds")
 	}
 	return n.Duration, nil
 }

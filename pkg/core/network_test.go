@@ -153,6 +153,9 @@ func TestNetworkDurationValidation(t *testing.T) {
 		invalid                          bool
 	}{
 		{"flood unlimited", NetworkFloodAction, "0", "", false},
+		{"flood below minimum", NetworkFloodAction, "0.009", "", true},
+		{"flood minimum", NetworkFloodAction, "0.01", "", false},
+		{"flood fractional seconds", NetworkFloodAction, "0.015", "", false},
 		{"flood negative", NetworkFloodAction, "-1", "", true},
 		{"flood Go duration", NetworkFloodAction, "10s", "", true},
 		{"flood seconds", NetworkFloodAction, "10", "", false},
@@ -160,6 +163,8 @@ func TestNetworkDurationValidation(t *testing.T) {
 		{"down seconds", NetworkNICDownAction, "10", "", false},
 		{"down indefinite", NetworkNICDownAction, "-1", "", false},
 		{"scheduled flood", NetworkFloodAction, "10s", "* * * * *", false},
+		{"scheduled flood below minimum", NetworkFloodAction, "9ms", "* * * * *", true},
+		{"scheduled flood minimum", NetworkFloodAction, "10ms", "* * * * *", false},
 		{"scheduled flood zero", NetworkFloodAction, "0", "* * * * *", true},
 		{"scheduled flood negative", NetworkFloodAction, "-1s", "* * * * *", true},
 		{"scheduled flood seconds", NetworkFloodAction, "10", "* * * * *", true},
@@ -200,7 +205,9 @@ func TestNetworkRates(t *testing.T) {
 		{"0bps", false, false},
 		{"0M", false, false},
 		{"1Mpps,2M", false, false},
+		{"16777215tbps", false, true},
 		{"16777217tbps", false, false},
+		{"18014398509481985kbps", false, false},
 	} {
 		cmd := NewNetworkCommand()
 		cmd.Action, cmd.IPAddress, cmd.Port, cmd.Duration = NetworkFloodAction, "127.0.0.1", "5001", "1"
