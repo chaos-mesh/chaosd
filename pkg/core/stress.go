@@ -59,9 +59,8 @@ func (s *StressCommand) Validate() error {
 		if s.Workers <= 0 {
 			return errors.New("memory workers must be positive")
 		}
-		// memStress receives size as a single argument and parses absolute sizes with go-humanize.
 		if strings.IndexFunc(s.Size, unicode.IsSpace) >= 0 {
-			return errors.New("memory size must be a single argument")
+			return errors.New("memory size must not contain whitespace, e.g. use 100MiB")
 		}
 		if strings.HasSuffix(s.Size, "%") {
 			_, err := ParsePercentage(s.Size)
@@ -80,11 +79,8 @@ func (s *StressCommand) Validate() error {
 }
 
 func (s *StressCommand) CompleteDefaults() {
-	if s.Action == StressMemAction {
-		s.Size = strings.TrimSpace(s.Size)
-		if s.Workers == 0 {
-			s.Workers = 1
-		}
+	if s.Action == StressMemAction && s.Workers == 0 {
+		s.Workers = 1
 	}
 }
 

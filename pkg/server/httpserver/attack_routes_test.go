@@ -255,6 +255,7 @@ func TestStressAttackRoute(t *testing.T) {
 		`{"action":"mem","size":"1c"}`,
 		`{"action":"mem","size":"1MiB1KiB"}`,
 		`{"action":"mem","size":"1 MiB"}`,
+		`{"action":"mem","size":"100MiB "}`,
 		`{"action":"mem","size":"101%"}`,
 		`{"action":"mem","size":"1M","workers":-1}`,
 		`{"action":"mem","size":"1","workers":2}`,

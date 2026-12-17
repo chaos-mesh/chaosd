@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - CPU stress now requires both `load` (1–100) and `workers` (nonzero) in the CLI and HTTP API. To retain the previous CLI defaults, pass `--load 10 --workers 1`.
-- Memory stress requires a positive size, such as `100MiB` or `25%`. Disk sizes must be positive and fit in a signed 64-bit byte count.
+- Memory stress requires a positive size without whitespace, such as `100MiB` or `25%`. Disk sizes must be positive and fit in a signed 64-bit byte count.
 - Use Go durations such as `500ms` or `1m30s` for network `down` and `flood`, HTTP delays and JVM latency. Immediate `down` and `flood` still accept seconds and JVM latency still accepts integer milliseconds. Scheduled attacks require a positive duration except for HTTP `request`. Disk reads and writes require a positive duration when supplied.
 - HTTP `request` requires a positive `count` in the API. The CLI still defaults to one request.
 - Kafka `io` requires a broker host and port. Kafka `fill` and `io` require a readable configuration file. Only `fill` needs write access to its directory. Redis Sentinel stop and restart require a readable and writable configuration file and permission to create files in its directory. File creation and deletion accept exactly one file or directory.
