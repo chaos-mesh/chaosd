@@ -15,6 +15,7 @@ package core
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"time"
 
@@ -61,7 +62,8 @@ func (r *RedisCommand) Validate() error {
 	}
 	switch r.Action {
 	case RedisSentinelRestartAction, RedisSentinelStopAction:
-		return validateConfigFile(r.Conf, "conf")
+		// Sentinel must be able to rewrite its configuration on restart.
+		return validateConfigFile(r.Conf, "conf", os.O_RDWR)
 	case RedisCachePenetrationAction:
 		if r.RequestNum <= 0 {
 			return errors.New("request-num must be positive")

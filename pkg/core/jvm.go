@@ -217,9 +217,6 @@ func (j *JVMCommand) Validate() error {
 		if j.Action == JVMExceptionAction && j.ThrowException == "" {
 			return errors.New("exception is required")
 		}
-		if j.Action == JVMReturnAction && j.ReturnValue == "" {
-			return errors.New("return value is required")
-		}
 	case JVMRuleFileAction:
 		if len(j.RuleFile) == 0 {
 			return errors.New("rule file not provided")

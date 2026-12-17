@@ -48,7 +48,8 @@ func newAttackRouter(t *testing.T) (*gin.Engine, core.ExperimentStore) {
 	}
 	t.Cleanup(func() { sqlDB.Close() })
 	store := experiment.NewStore(&dbstore.DB{DB: db})
-	chaos := chaosd.NewServer(nil, store, nil, nil, nil, nil, nil, scheduler.Scheduler{})
+	runs := experiment.NewRunStore(&dbstore.DB{DB: db})
+	chaos := chaosd.NewServer(nil, store, runs, nil, nil, nil, nil, scheduler.NewScheduler(runs, store))
 	router := gin.New()
 	router.Use(utils.MWHandleErrors())
 	NewServer(nil, chaos, store).handler(router)
@@ -349,6 +350,33 @@ func TestAttackInputRoutes(t *testing.T) {
 		t.Errorf("count = %d", cmd.Count)
 	}
 	post("file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":0}`)
+	post("jvm", `{"action":"return","pid":42,"class":"Example","method":"sendEmail"}`)
 	post("vm", `{"vm-name":"test"}`)
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`)
+}
+
+func TestScheduledFloodRoute(t *testing.T) {
+	original := chaosd.NetworkAttack
+	attack := &captureAttack{}
+	chaosd.NetworkAttack = attack
+	t.Cleanup(func() { chaosd.NetworkAttack = original })
+	router, store := newAttackRouter(t)
+	requestAttack(t, router, http.MethodPost, "/api/attack/network",
+		`{"uid":"scheduled-flood","action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","schedule":"* * * * *","duration":"1m"}`, http.StatusOK)
+	exp, err := store.FindByUid(context.Background(), "scheduled-flood")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exp.Status != core.Scheduled || attack.delivered != nil {
+		t.Fatalf("status = %s, immediate attack = %v", exp.Status, attack.delivered)
+	}
+	cfg, err := exp.GetRequestCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flood := cfg.(*core.NetworkCommand)
+	seconds, err := flood.IperfDuration()
+	if err != nil || seconds != "60" || flood.Duration != "1m" {
+		t.Errorf("iperf seconds = %q, scheduled duration = %q, error = %v", seconds, flood.Duration, err)
+	}
 }

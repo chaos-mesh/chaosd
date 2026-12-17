@@ -101,7 +101,7 @@ func ParsePercentage(value string) (float64, error) {
 	return percent, nil
 }
 
-func validateConfigFile(path, field string) error {
+func validateConfigFile(path, field string, access int) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.Errorf("%s is required", field)
 	}
@@ -112,5 +112,9 @@ func validateConfigFile(path, field string) error {
 	if !info.Mode().IsRegular() {
 		return errors.Errorf("%s must be a regular file", field)
 	}
-	return nil
+	file, err := os.OpenFile(path, access, 0)
+	if err != nil {
+		return errors.Wrap(err, field)
+	}
+	return file.Close()
 }

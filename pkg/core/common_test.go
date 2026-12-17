@@ -13,7 +13,13 @@
 
 package core
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 func TestScheduleConfig_ParseDuration(t *testing.T) {
 	t.Run("EmptyDurationConfig", func(t *testing.T) {
@@ -59,5 +65,30 @@ func TestAttackDurationValidation(t *testing.T) {
 		if err := config.Validate(); (err != nil) != tc.invalid {
 			t.Errorf("duration=%q schedule=%q: %v", tc.duration, tc.schedule, err)
 		}
+	}
+}
+
+func TestConfigFileAccess(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config")
+	require.NoError(t, os.WriteFile(path, []byte("original"), 0600))
+	sentinel := &RedisCommand{Action: RedisSentinelStopAction, Addr: "localhost:26379", Conf: path}
+	kafka := &KafkaCommand{
+		Action: KafkaFillAction, Topic: "orders", Host: "broker", Port: 9092,
+		MessageSize: 128, MaxBytes: 4096, ReloadCommand: "reload", ConfigFile: path,
+	}
+	require.NoError(t, sentinel.Validate())
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "original", string(data))
+
+	if os.Geteuid() != 0 {
+		require.NoError(t, os.Chmod(path, 0400))
+		require.NoError(t, kafka.Validate())
+		require.ErrorIs(t, sentinel.Validate(), os.ErrPermission)
+
+		require.NoError(t, os.Chmod(path, 0200))
+		require.ErrorIs(t, kafka.Validate(), os.ErrPermission)
+		sentinel.Action = RedisSentinelRestartAction
+		require.ErrorIs(t, sentinel.Validate(), os.ErrPermission)
 	}
 }

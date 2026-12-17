@@ -79,7 +79,7 @@ func NewJVMReturnCommand(dep fx.Option, options *core.JVMCommand) *cobra.Command
 
 	cmd.Flags().StringVarP(&options.Class, "class", "c", "", "Java class name")
 	cmd.Flags().StringVarP(&options.Method, "method", "m", "", "Java method name")
-	cmd.Flags().StringVarP(&options.ReturnValue, "value", "", "", "Return value as a Byteman expression")
+	cmd.Flags().StringVarP(&options.ReturnValue, "value", "", "", "Return value as a Byteman expression (omit for void methods)")
 
 	return cmd
 }

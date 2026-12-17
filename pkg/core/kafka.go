@@ -16,6 +16,7 @@ package core
 import (
 	"encoding/json"
 	"math"
+	"os"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -103,7 +104,7 @@ func (c *KafkaCommand) Validate() error {
 		if strings.TrimSpace(c.ReloadCommand) == "" {
 			return errors.New("reloadCommand is required")
 		}
-		return validateConfigFile(c.ConfigFile, "configFile")
+		return validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY)
 	case KafkaFloodAction:
 		if c.Threads == 0 || c.Threads > math.MaxInt {
 			return errors.New("threads must be a positive integer that fits in int")
@@ -112,7 +113,7 @@ func (c *KafkaCommand) Validate() error {
 		if !c.NonReadable && !c.NonWritable {
 			return errors.New("at least one of non-readable or non-writable is required")
 		}
-		return validateConfigFile(c.ConfigFile, "configFile")
+		return validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY)
 	default:
 		return errors.Errorf("invalid action: %s", c.Action)
 	}

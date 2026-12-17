@@ -345,7 +345,11 @@ func (s *Server) applyEtcHosts(attack *core.NetworkCommand, uid string, env Envi
 }
 
 func (s *Server) applyFlood(attack *core.NetworkCommand) error {
-	cmd := bpm.DefaultProcessBuilder("bash", "-c", fmt.Sprintf("iperf -u -c %s -t %s -p %s -P %d -b %s", attack.IPAddress, attack.Duration, attack.Port, attack.Parallel, attack.Rate)).
+	seconds, err := attack.IperfDuration()
+	if err != nil {
+		return err
+	}
+	cmd := bpm.DefaultProcessBuilder("bash", "-c", fmt.Sprintf("iperf -u -c %s -t %s -p %s -P %d -b %s", attack.IPAddress, seconds, attack.Port, attack.Parallel, attack.Rate)).
 		Build(context.Background())
 
 	// Build will set SysProcAttr.Pdeathsig = syscall.SIGTERM, and so iperf will exit while chaosd exit

@@ -30,7 +30,7 @@ func TestJVMCommand(t *testing.T) {
 		{&JVMCommand{Pid: 1, Action: JVMStressAction, MemoryType: "invalid"}, "mem-type"},
 		{&JVMCommand{Pid: 1, Action: JVMStressAction, MemoryType: "stack"}, ""},
 		{&JVMCommand{Pid: 1, Action: JVMLatencyAction, Class: "C", Method: "m", LatencyDuration: -1}, "latency"},
-		{&JVMCommand{Pid: 1, Action: JVMReturnAction, Class: "C", Method: "m"}, "return value"},
+		{&JVMCommand{Pid: 1, Action: JVMReturnAction, Class: "C", Method: "m"}, ""},
 		{&JVMCommand{Pid: 1, Action: JVMReturnAction, Class: "C", Method: "m", ReturnValue: "0"}, ""},
 		{&JVMCommand{Pid: 1, Action: JVMMySQLAction, MySQLConnectorVersion: "7", ThrowException: "error"}, "connector"},
 		{&JVMCommand{Pid: 1, Action: JVMMySQLAction, MySQLConnectorVersion: "5", LatencyDuration: -1}, "latency"},

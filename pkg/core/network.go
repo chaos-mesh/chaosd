@@ -279,11 +279,24 @@ func (n *NetworkCommand) validNetworkFlood() error {
 	if n.BandwidthSpec == nil || !validIperfRate(n.Rate) {
 		return errors.New("invalid iperf rate, e.g. 10M or 100pps")
 	}
+	_, err := n.IperfDuration()
+	return err
+}
+
+// IperfDuration returns seconds for iperf without changing the scheduler's duration.
+func (n *NetworkCommand) IperfDuration() (string, error) {
+	if n.Cron() != "" {
+		duration, err := n.ScheduleDuration()
+		if err != nil || duration == nil || *duration <= 0 {
+			return "", errors.New("scheduled flood requires a positive duration, e.g. 10s")
+		}
+		return strconv.FormatFloat(duration.Seconds(), 'f', -1, 64), nil
+	}
 	// iperf uses zero seconds for an unlimited run.
 	if _, err := strconv.ParseFloat(n.Duration, 64); err != nil || !iperfNumber.MatchString(n.Duration) {
-		return errors.New("flood duration must be a non-negative number of seconds")
+		return "", errors.New("flood duration must be a non-negative number of seconds")
 	}
-	return nil
+	return n.Duration, nil
 }
 
 func (n *NetworkCommand) CompleteDefaults() {
