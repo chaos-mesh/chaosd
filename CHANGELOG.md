@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.
 - Default network `flood` to one parallel stream in the API. Timed floods require at least 10 ms. Immediate floods still allow `0` for an unlimited run. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.
 - Validate network downtime before disabling an interface and reject negative network and HTTP delays or jitter. Pressing Ctrl+C during a timed `network down` no longer interrupts the scheduled restoration.
-- Kafka `fill` preserves configuration permissions, ownership and symlinks and rolls back the file if reloading fails. For new experiments, rollback and recovery stop if a symlink redirects the saved path.
+- Kafka `fill` uses the configuration path resolved before writing messages. It preserves permissions, ownership and symlinks and rolls back the file if reloading fails. For new experiments, rollback and recovery stop if a symlink redirects the saved path.
 - Redis key expiration preserves fractional seconds to millisecond precision. Zero still expires keys immediately.
 - Redis `cache-limit` now rejects percentages missing the `%` suffix and still accepts values above 100% to raise the current limit.
 - Check JVM, file and VM parameters before starting an experiment.

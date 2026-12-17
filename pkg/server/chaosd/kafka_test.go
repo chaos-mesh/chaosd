@@ -39,6 +39,11 @@ func TestKafkaFillConfig(t *testing.T) {
 	cmd := core.NewKafkaCommand()
 	cmd.Action, cmd.ConfigFile, cmd.ReloadCommand = core.KafkaFillAction, link, "true"
 	cmd.MaxBytes = 1024
+	require.NoError(t, prepareKafkaFillConfig(cmd))
+
+	// The active link can move while messages are being produced.
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(filepath.Base(target)+".new", link))
 	require.NoError(t, setRetentionBytes(cmd))
 	checkFile := func(recovered bool) {
 		t.Helper()
@@ -56,7 +61,7 @@ func TestKafkaFillConfig(t *testing.T) {
 	checkFile(false)
 	got, err := os.Readlink(link)
 	require.NoError(t, err)
-	require.Equal(t, filepath.Base(target), got)
+	require.Equal(t, filepath.Base(target)+".new", got)
 
 	// Recovery must still target the file that was changed if the link moves.
 	require.NoError(t, os.Remove(link))
@@ -71,7 +76,7 @@ func TestKafkaFillConfig(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(dir, "other"))
 }
 
-func TestKafkaFillRejectsRedirectedRecovery(t *testing.T) {
+func TestKafkaFillRejectsRedirectedConfig(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		redirectDir bool
@@ -89,6 +94,7 @@ func TestKafkaFillRejectsRedirectedRecovery(t *testing.T) {
 			cmd := core.NewKafkaCommand()
 			cmd.Action, cmd.ConfigFile, cmd.ReloadCommand = core.KafkaFillAction, file, "true"
 			cmd.MaxBytes = 1024
+			require.NoError(t, prepareKafkaFillConfig(cmd))
 			require.NoError(t, setRetentionBytes(cmd))
 
 			if !tc.missing {
@@ -104,6 +110,8 @@ func TestKafkaFillRejectsRedirectedRecovery(t *testing.T) {
 			marker := filepath.Join(other, "reloaded")
 			t.Setenv("RELOAD_MARKER", marker)
 			cmd.ReloadCommand = `: > "$RELOAD_MARKER"`
+			// Neither a pending write nor recovery may follow a redirected target.
+			require.Error(t, setRetentionBytes(cmd))
 			require.Error(t, KafkaAttack.Recover(core.Experiment{RecoverCommand: cmd.RecoverData()}, Environment{}))
 			require.NoFileExists(t, marker)
 			if tc.missing {
@@ -124,6 +132,7 @@ func TestKafkaFillReloadFailure(t *testing.T) {
 	require.NoError(t, os.WriteFile(cmd.ConfigFile, []byte(original), 0600))
 	require.NoError(t, os.Chmod(cmd.ConfigFile, 0640))
 	cmd.ReloadCommand, cmd.MaxBytes = "exit 17", 1024
+	require.NoError(t, prepareKafkaFillConfig(cmd))
 	require.ErrorContains(t, setRetentionBytes(cmd), "exit status 17")
 	info, err := os.Stat(cmd.ConfigFile)
 	require.NoError(t, err)

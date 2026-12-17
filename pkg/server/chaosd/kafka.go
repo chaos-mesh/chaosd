@@ -153,13 +153,7 @@ func getPartitions(attack *core.KafkaCommand) (partitions []int, err error) {
 	return partitions, nil
 }
 
-func attackKafkaFill(ctx context.Context, attack *core.KafkaCommand) (err error) {
-	// A scheduled run can start long after its configuration was validated.
-	if attack.Cron() != "" {
-		if err := attack.Validate(); err != nil {
-			return err
-		}
-	}
+func prepareKafkaFillConfig(attack *core.KafkaCommand) error {
 	// Directory write access alone does not grant permission to preserve
 	// a different file owner or group. Check before producing messages.
 	target, err := resolveKafkaConfig(attack.ConfigFile)
@@ -174,6 +168,21 @@ func attackKafkaFill(ctx context.Context, attack *core.KafkaCommand) (err error)
 		if err := os.Remove(probe); err != nil {
 			return err
 		}
+	}
+	// Use the checked path even if the supplied symlink moves during the fill.
+	attack.ConfigFile = target.name
+	return nil
+}
+
+func attackKafkaFill(ctx context.Context, attack *core.KafkaCommand) (err error) {
+	// A scheduled run can start long after its configuration was validated.
+	if attack.Cron() != "" {
+		if err := attack.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := prepareKafkaFillConfig(attack); err != nil {
+		return err
 	}
 	// TODO: make it configurable
 	const messagePerRequest = 128
@@ -285,6 +294,9 @@ func setRetentionBytes(attack *core.KafkaCommand) error {
 	if err != nil {
 		return err
 	}
+	if target.name != attack.ConfigFile {
+		return fmt.Errorf("checked Kafka config %q now points to %q", attack.ConfigFile, target.name)
+	}
 	config, err := os.ReadFile(target.name)
 	if err != nil {
 		return perr.Wrap(err, "read config")
@@ -298,8 +310,6 @@ func setRetentionBytes(attack *core.KafkaCommand) error {
 		return perr.Wrap(err, "write Kafka config")
 	}
 
-	// Recover the same file even if a symlink changes between fill and recovery.
-	attack.ConfigFile = target.name
 	attack.OriginConfig = string(config)
 	attack.OriginConfigPermissions = target.permissions
 	if err := reloadKafka(attack.ReloadCommand); err != nil {
