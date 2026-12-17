@@ -91,19 +91,16 @@ func (networkAttack) Attack(options core.AttackConfig, env Environment) (err err
 			return perrors.WithStack(err)
 		}
 
-		NICDownCommand := fmt.Sprintf("ifconfig %s down", attack.Device)
-
-		cmd := exec.Command("bash", "-c", NICDownCommand)
-		if _, err := cmd.CombinedOutput(); err != nil {
-			return perrors.WithStack(err)
+		if duration == "-1" {
+			return perrors.WithStack(exec.Command("ifconfig", attack.Device, "down").Run())
 		}
 
-		if duration != "-1" {
-			if err := exec.Command("sleep", strings.Fields(duration)...).Run(); err != nil {
-				return perrors.WithStack(err)
-			}
-			return env.Chaos.recoverNICDown(attack)
-		}
+		// Keep the entire timed operation in one child so it can restore the
+		// interface even if Chaosd exits while the child is sleeping.
+		const script = `ifconfig "$1" down && sleep "${@:3}" && ifconfig "$1" "$2" up`
+		args := []string{"-c", script, "network-down", attack.Device, attack.IPAddress}
+		args = append(args, strings.Fields(duration)...)
+		return perrors.WithStack(exec.Command("bash", args...).Run())
 	case core.NetworkFloodAction:
 		return env.Chaos.applyFlood(attack)
 	}

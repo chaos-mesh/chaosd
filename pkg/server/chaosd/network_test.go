@@ -16,12 +16,67 @@ package chaosd
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
+
+func TestTimedNICDownSurvivesParentExit(t *testing.T) {
+	if dir := os.Getenv("CHAOSD_TEST_NIC_DIR"); dir != "" {
+		// Only the mock tools below are available to the attack.
+		t.Setenv("PATH", dir)
+		options := &core.NetworkCommand{Device: "mock0"}
+		options.Action = core.NetworkNICDownAction
+		options.Duration = "500ms"
+		require.NoError(t, NetworkAttack.Attack(options, Environment{Chaos: &Server{}}))
+		return
+	}
+
+	dir := t.TempDir()
+	require.NoError(t, os.Symlink("/bin/bash", filepath.Join(dir, "bash")))
+	for name, script := range map[string]string{
+		"awk":      `echo 192.0.2.1`,
+		"ifconfig": `if [ "$#" -gt 1 ]; then echo "$*" >> calls; fi`,
+		"sleep": `echo "sleep $*" >> calls
+while [ -d "$CHAOSD_TEST_NIC_DIR" ] && [ ! -f resume ]; do /bin/sleep 0.02; done`,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700))
+	}
+
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	parent := exec.Command(binary, "-test.run=^TestTimedNICDownSurvivesParentExit$")
+	parent.Dir = dir
+	parent.Env = append(os.Environ(), "CHAOSD_TEST_NIC_DIR="+dir)
+	require.NoError(t, parent.Start())
+	defer func() {
+		if parent.ProcessState == nil {
+			_ = parent.Process.Kill()
+			_ = parent.Wait()
+		}
+	}()
+
+	waitForCalls := func(want string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			got, _ := os.ReadFile(filepath.Join(dir, "calls"))
+			return string(got) == want
+		}, 5*time.Second, 10*time.Millisecond, "expected mock commands %q", want)
+	}
+	const waiting = "mock0 down\nsleep 0.5\n"
+	waitForCalls(waiting)
+	require.NoError(t, parent.Process.Kill())
+	require.Error(t, parent.Wait())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "resume"), nil, 0600))
+	waitForCalls(waiting + "mock0 192.0.2.1 up\n")
+}
 
 type failingTCQueryStore struct {
 	core.TCRuleStore
