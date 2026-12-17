@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -294,7 +295,7 @@ func TestAttackInputRoutes(t *testing.T) {
 	attack := &captureAttack{}
 	for _, target := range []*chaosd.AttackType{
 		&chaosd.NetworkAttack, &chaosd.DiskServerAttack, &chaosd.JVMAttack,
-		&chaosd.RedisAttack, &chaosd.VMAttack, &chaosd.FileAttack,
+		&chaosd.RedisAttack, &chaosd.VMAttack, &chaosd.FileAttack, &chaosd.HTTPAttack, &chaosd.ClockAttack,
 	} {
 		original := *target
 		*target = attack
@@ -306,6 +307,13 @@ func TestAttackInputRoutes(t *testing.T) {
 	write := fmt.Sprintf(`{"action":"write-payload","path":%q,"size":"1M"`, t.TempDir())
 	for _, tc := range []struct{ kind, body string }{
 		{"network", flood + `,"parallel":0}`},
+		{"network", `{"action":"down","device":"eth0","duration":"abc"}`},
+		{"network", `{"action":"delay","device":"eth0","latency":"-1ms"}`},
+		{"network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"-1ms"}`},
+		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"-1ms"}`},
+		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"500ms","schedule":"* * * * *"}`},
+		{"clock", fmt.Sprintf(`{"pid":%d,"time-offset":"-1s","schedule":"* * * * *"}`, os.Getpid())},
+		{"jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":"invalid"}`},
 		{"network", `{"action":"bandwidth","rate":"1mbps","limit":1,"buffer":1}`},
 		{"network", bandwidth + `,"peakrate":1}`},
 		{"network", bandwidth + `,"minburst":1}`},
@@ -338,6 +346,11 @@ func TestAttackInputRoutes(t *testing.T) {
 	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 {
 		t.Errorf("parallel = %d", cmd.Parallel)
 	}
+	post("network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"0s"}`)
+	delay := post("http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1.5s"}`).(*core.HTTPAttackConfig)
+	if got := delay.Config.Rules[0].Actions.Delay; got == nil || *got != "1500ms" {
+		t.Errorf("proxy delay = %v", got)
+	}
 	post("network", bandwidth+"}")
 	post("network", bandwidth+`,"peakrate":10,"minburst":1}`)
 	if cmd := post("disk", write+"}").(*core.DiskAttackConfig); cmd.Kind != core.DiskServerAttack || len(*cmd.DdOptions) != 2 {
@@ -350,6 +363,12 @@ func TestAttackInputRoutes(t *testing.T) {
 		t.Errorf("count = %d", cmd.Count)
 	}
 	post("file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":0}`)
+	for _, latency := range []string{"1500", `"1.5s"`} {
+		cmd := post("jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":`+latency+"}").(*core.JVMCommand)
+		if cmd.LatencyDuration != 1500 || !strings.Contains(cmd.RecoverData(), `"latency":1500`) {
+			t.Errorf("latency %s: %s", latency, cmd.RecoverData())
+		}
+	}
 	post("jvm", `{"action":"return","pid":42,"class":"Example","method":"sendEmail"}`)
 	post("vm", `{"vm-name":"test"}`)
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`)

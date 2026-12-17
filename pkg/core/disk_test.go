@@ -88,6 +88,8 @@ func TestDiskPreProcessDurationValidation(t *testing.T) {
 			}{
 				{"", false},
 				{"100ms", false},
+				{"0", true},
+				{"-1s", true},
 				{"1m", false},
 				{"10", true},
 				{"invalid", true},

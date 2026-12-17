@@ -16,6 +16,8 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/pingcap/errors"
 
@@ -102,8 +104,8 @@ type JVMCommand struct {
 	// or the exception message needs to throw in action `mysql`
 	ThrowException string `json:"exception,omitempty"`
 
-	// the latency duration for action 'latency'
-	// or the latency duration in action `mysql`
+	// Delay for latency and mysql. Accepts integer milliseconds or a Go duration
+	// string such as "1.5s". Recovery records use integer milliseconds.
 	LatencyDuration int `json:"latency,omitempty"`
 
 	// btm rule file path for action 'rule-file'
@@ -173,6 +175,45 @@ type BytemanTemplateSpec struct {
 	StressType      string
 	StressValueName string
 	StressValue     string
+}
+
+// SetLatency retains the integer millisecond syntax used by the CLI.
+func (j *JVMCommand) SetLatency(value string) error {
+	if ms, err := strconv.ParseInt(value, 0, strconv.IntSize); err == nil {
+		j.LatencyDuration = int(ms)
+		return nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d < 0 {
+		return errors.New("latency must be a non-negative duration or integer milliseconds")
+	}
+	// Round up so a positive delay never disappears in Thread.sleep.
+	ms := d.Milliseconds()
+	if d%time.Millisecond != 0 {
+		ms++
+	}
+	j.LatencyDuration = int(ms)
+	return nil
+}
+
+// UnmarshalJSON also accepts duration strings without changing the stored field type.
+func (j *JVMCommand) UnmarshalJSON(data []byte) error {
+	type command JVMCommand
+	input := struct {
+		*command
+		Latency json.RawMessage `json:"latency"`
+	}{command: (*command)(j)}
+	if err := json.Unmarshal(data, &input); err != nil || len(input.Latency) == 0 {
+		return err
+	}
+	if input.Latency[0] != '"' {
+		return json.Unmarshal(input.Latency, &j.LatencyDuration)
+	}
+	var value string
+	if err := json.Unmarshal(input.Latency, &value); err != nil {
+		return err
+	}
+	return j.SetLatency(value)
 }
 
 func (j *JVMCommand) Validate() error {

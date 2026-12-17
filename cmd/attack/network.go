@@ -280,7 +280,7 @@ func NewNetworkFloodCommand(dep fx.Option, options *core.NetworkCommand) *cobra.
 	cmd.Flags().StringVarP(&options.IPAddress, "ip", "i", "", "Destination iperf server IP address (required)")
 	cmd.Flags().StringVarP(&options.Port, "port", "p", "", "Destination iperf server port (required)")
 	cmd.Flags().Int32VarP(&options.Parallel, "parallel", "", 1, "Number of parallel iperf client streams")
-	cmd.Flags().StringVarP(&options.Duration, "duration", "", "99999999", "How long to generate traffic, in seconds (minimum 0.01, or 0 to run indefinitely)")
+	cmd.Flags().StringVarP(&options.Duration, "duration", "", "99999999", "Duration such as 500ms or 1m30s, or seconds (minimum 10ms, 0 runs indefinitely)")
 
 	return cmd
 }
@@ -298,6 +298,6 @@ func NewNICDownCommand(dep fx.Option, options *core.NetworkCommand) *cobra.Comma
 	}
 
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
-	cmd.Flags().StringVar(&options.Duration, "duration", "", "How long to keep the interface down (required, -1 leaves it down)")
+	cmd.Flags().StringVar(&options.Duration, "duration", "", "Duration such as 500ms or 1m30s, or seconds (required, -1 leaves it down)")
 	return cmd
 }

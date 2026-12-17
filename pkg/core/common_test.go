@@ -59,6 +59,8 @@ func TestAttackDurationValidation(t *testing.T) {
 		{"invalid", "", false},
 		{"", "* * * * *", true},
 		{"100ms", "* * * * *", false},
+		{"0s", "* * * * *", true},
+		{"-1s", "* * * * *", true},
 		{"invalid", "* * * * *", true},
 	} {
 		config := CommonAttackConfig{Duration: tc.duration, Schedule: tc.schedule}

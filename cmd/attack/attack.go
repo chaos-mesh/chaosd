@@ -52,7 +52,7 @@ func NewAttackCommand() *cobra.Command {
 
 func SetScheduleFlags(cmd *cobra.Command, conf *core.SchedulerConfig) {
 	cmd.Flags().StringVar(&conf.Duration, "duration", "",
-		"Fault duration, e.g. 30s or 5m")
+		"Optional positive I/O duration, e.g. 30s or 5m")
 }
 
 // Flag registration writes defaults into the bound fields. Give each subcommand

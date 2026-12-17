@@ -45,7 +45,10 @@ type DiskAttackConfig struct {
 }
 
 func (d *DiskAttackConfig) Validate() error {
-	if len(d.Duration) > 0 {
+	if d.Duration != "" {
+		if d.Action == DiskReadPayloadAction || d.Action == DiskWritePayloadAction {
+			return d.validatePositiveDuration()
+		}
 		if _, err := d.ScheduleDuration(); err != nil {
 			return errors.New("provide a valid duration for the attack")
 		}

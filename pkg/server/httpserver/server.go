@@ -381,7 +381,7 @@ func (s *HttpServer) createHTTPAttack(c *gin.Context) {
 }
 
 // @Summary Create JVM attack.
-// @Description Create JVM attack.
+// @Description For latency and mysql, latency accepts integer milliseconds or a Go duration string such as "1.5s".
 // @Tags attack
 // @Produce json
 // @Param request body core.JVMCommand true "Request body"

@@ -62,7 +62,7 @@ func NewJVMLatencyCommand(dep fx.Option, options *core.JVMCommand) *cobra.Comman
 
 	cmd.Flags().StringVarP(&options.Class, "class", "c", "", "Java class name")
 	cmd.Flags().StringVarP(&options.Method, "method", "m", "", "Java method name")
-	cmd.Flags().IntVarP(&options.LatencyDuration, "latency", "", 0, "Delay in milliseconds")
+	cmd.Flags().Func("latency", "Delay as a `duration` (e.g. 1.5s) or integer milliseconds", options.SetLatency)
 
 	return cmd
 }
@@ -160,7 +160,7 @@ func NewJVMMySQLCommand(dep fx.Option, options *core.JVMCommand) *cobra.Command 
 	cmd.Flags().StringVarP(&options.Table, "table", "t", "", "Table name to match, or empty for all tables")
 	cmd.Flags().StringVarP(&options.MySQLConnectorVersion, "mysql-connector-version", "v", "8", "MySQL Connector/J major version: 5 or 8")
 	cmd.Flags().StringVarP(&options.ThrowException, "exception", "", "", "Exception message to throw instead of adding latency")
-	cmd.Flags().IntVarP(&options.LatencyDuration, "latency", "", 0, "Delay in milliseconds when --exception is empty")
+	cmd.Flags().Func("latency", "Delay as a `duration` or integer milliseconds when --exception is empty", options.SetLatency)
 
 	return cmd
 }

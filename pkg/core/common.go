@@ -43,6 +43,7 @@ type AttackConfig interface {
 
 type SchedulerConfig struct {
 	Schedule string `json:"schedule"`
+	// Scheduled attacks require a positive Go duration, e.g. "1m30s".
 	Duration string `json:"duration"`
 }
 
@@ -79,10 +80,16 @@ func (config *CommonAttackConfig) CompleteDefaults() {}
 
 // Validate does a basic validation of common parameters
 func (config *CommonAttackConfig) Validate() error {
-	if len(config.Schedule) > 0 {
-		if dur, err := config.ScheduleDuration(); dur == nil || err != nil {
-			return errors.New("provide a valid duration for the attack")
-		}
+	if config.Schedule != "" {
+		return config.validatePositiveDuration()
+	}
+	return nil
+}
+
+func (config SchedulerConfig) validatePositiveDuration() error {
+	d, err := config.ScheduleDuration()
+	if err != nil || d == nil || *d <= 0 {
+		return errors.New("duration must be positive, e.g. 500ms or 1m30s")
 	}
 	return nil
 }

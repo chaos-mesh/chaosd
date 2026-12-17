@@ -83,6 +83,10 @@ func (networkAttack) Attack(options core.AttackConfig, env Environment) (err err
 		}
 
 	case core.NetworkNICDownAction:
+		duration, err := attack.NICDownDuration()
+		if err != nil {
+			return err
+		}
 		if err := env.Chaos.getNICIP(attack); err != nil {
 			return perrors.WithStack(err)
 		}
@@ -90,14 +94,15 @@ func (networkAttack) Attack(options core.AttackConfig, env Environment) (err err
 		NICDownCommand := fmt.Sprintf("ifconfig %s down", attack.Device)
 
 		cmd := exec.Command("bash", "-c", NICDownCommand)
-		_, err := cmd.CombinedOutput()
-		if err != nil {
+		if _, err := cmd.CombinedOutput(); err != nil {
 			return perrors.WithStack(err)
 		}
 
-		if attack.Duration != "-1" {
-			err := env.Chaos.recoverNICDownScheduled(attack)
-			return perrors.WithStack(err)
+		if duration != "-1" {
+			if err := exec.Command("sleep", strings.Fields(duration)...).Run(); err != nil {
+				return perrors.WithStack(err)
+			}
+			return env.Chaos.recoverNICDown(attack)
 		}
 	case core.NetworkFloodAction:
 		return env.Chaos.applyFlood(attack)
@@ -591,17 +596,6 @@ func (s *Server) recoverNICDown(attack *core.NetworkCommand) error {
 		return perrors.WithStack(err)
 	}
 
-	return nil
-}
-
-func (s *Server) recoverNICDownScheduled(attack *core.NetworkCommand) error {
-	NICUpCommand := fmt.Sprintf("sleep %s && ifconfig %s %s up", attack.Duration, attack.Device, attack.IPAddress)
-
-	recoverCmd := exec.Command("bash", "-c", NICUpCommand)
-	_, err := recoverCmd.CombinedOutput()
-	if err != nil {
-		return perrors.WithStack(err)
-	}
 	return nil
 }
 

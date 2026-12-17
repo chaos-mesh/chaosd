@@ -118,13 +118,13 @@ func (n *NetworkCommand) validNetworkDelay() error {
 		return errors.New("delay is required")
 	}
 
-	if _, err := time.ParseDuration(n.Latency); err != nil {
-		return errors.WithMessage(err, fmt.Sprintf("latency %s not valid", n.Latency))
+	if latency, err := time.ParseDuration(n.Latency); err != nil || latency < 0 {
+		return errors.New("latency must be a non-negative duration")
 	}
 
 	if len(n.Jitter) > 0 {
-		if _, err := time.ParseDuration(n.Jitter); err != nil {
-			return errors.WithMessage(err, fmt.Sprintf("jitter %s not valid", n.Jitter))
+		if jitter, err := time.ParseDuration(n.Jitter); err != nil || jitter < 0 {
+			return errors.New("jitter must be a non-negative duration")
 		}
 	}
 
@@ -239,18 +239,44 @@ func (n *NetworkCommand) validNetworkOccupied() error {
 }
 
 func (n *NetworkCommand) validNetworkNICDown() error {
-	if len(n.Duration) == 0 {
-		return errors.New("duration is required")
-	}
-
 	if len(n.Device) == 0 {
 		return errors.New("device is required")
 	}
-
-	return nil
+	_, err := n.NICDownDuration()
+	return err
 }
 
-var iperfNumber = regexp.MustCompile("^(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)$")
+// NICDownDuration prepares the sleep argument before the interface is disabled.
+// Keep the original duration for scheduling and recovery.
+func (n *NetworkCommand) NICDownDuration() (string, error) {
+	d, err := time.ParseDuration(n.Duration)
+	if err == nil && (d > 0 || (d == 0 && n.Cron() == "")) {
+		return strconv.FormatFloat(d.Seconds(), 'f', -1, 64), nil
+	}
+	if n.Cron() == "" && (n.Duration == "-1" || validSleepDuration(n.Duration)) {
+		return n.Duration, nil
+	}
+	return "", errors.New("invalid network down duration, e.g. 500ms or 1m30s")
+}
+
+// GNU sleep also accepts bare seconds, days and multiple operands such as "1d 2h".
+var sleepOperand = regexp.MustCompile(`^([+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)[smhd]?$`)
+
+func validSleepDuration(value string) bool {
+	parts := strings.Fields(value)
+	for _, part := range parts {
+		match := sleepOperand.FindStringSubmatch(part)
+		if match == nil {
+			return false
+		}
+		if _, err := strconv.ParseFloat(match[1], 64); err != nil {
+			return false
+		}
+	}
+	return len(parts) > 0
+}
+
+var decimalNumber = regexp.MustCompile("^(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)$")
 
 // iperf 2 accepts a bitrate, a mean and deviation, or a packet rate.
 func validIperfRate(rate string) bool {
@@ -261,7 +287,7 @@ func validIperfRate(rate string) bool {
 			s = s[:len(s)-1]
 		}
 		n, err := strconv.ParseFloat(s, 64)
-		return err == nil && n > 0 && iperfNumber.MatchString(s)
+		return err == nil && n > 0 && decimalNumber.MatchString(s)
 	}
 	return valid(mean) && (!variable || (!packets && valid(deviation)))
 }
@@ -287,19 +313,18 @@ func (n *NetworkCommand) validNetworkFlood() error {
 func (n *NetworkCommand) IperfDuration() (string, error) {
 	// iperf 2 truncates positive durations to whole centiseconds.
 	const minDuration = 10 * time.Millisecond
-	if n.Cron() != "" {
-		duration, err := n.ScheduleDuration()
-		if err != nil || duration == nil || *duration < minDuration {
-			return "", errors.New("scheduled flood duration must be at least 10ms")
+	if n.Cron() == "" && decimalNumber.MatchString(n.Duration) {
+		// Only an explicit numeric zero requests an unlimited run.
+		seconds, err := strconv.ParseFloat(n.Duration, 64)
+		if err == nil && (seconds >= minDuration.Seconds() || strings.Trim(n.Duration, "0.") == "") {
+			return n.Duration, nil
 		}
-		return strconv.FormatFloat(duration.Seconds(), 'f', -1, 64), nil
 	}
-	// iperf uses zero seconds for an unlimited run.
-	seconds, err := strconv.ParseFloat(n.Duration, 64)
-	if err != nil || !iperfNumber.MatchString(n.Duration) || (seconds > 0 && seconds < minDuration.Seconds()) {
-		return "", errors.New("flood duration must be 0 (unlimited) or at least 0.01 seconds")
+	d, err := time.ParseDuration(n.Duration)
+	if err != nil || d < minDuration {
+		return "", errors.New("flood duration must be at least 10ms (immediate floods also accept 0 for unlimited)")
 	}
-	return n.Duration, nil
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64), nil
 }
 
 func (n *NetworkCommand) CompleteDefaults() {

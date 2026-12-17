@@ -61,6 +61,9 @@ func NewClockOption() *ClockOption {
 }
 
 func (opt *ClockOption) PreProcess() error {
+	if err := opt.Validate(); err != nil {
+		return err
+	}
 	clkIDs := strings.Split(opt.ClockIdsSlice, ",")
 
 	offset, err := time.ParseDuration(opt.TimeOffset)

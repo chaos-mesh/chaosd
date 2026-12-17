@@ -157,10 +157,17 @@ func TestNetworkDurationValidation(t *testing.T) {
 		{"flood minimum", NetworkFloodAction, "0.01", "", false},
 		{"flood fractional seconds", NetworkFloodAction, "0.015", "", false},
 		{"flood negative", NetworkFloodAction, "-1", "", true},
-		{"flood Go duration", NetworkFloodAction, "10s", "", true},
+		{"flood Go duration", NetworkFloodAction, "10s", "", false},
+		{"flood too short", NetworkFloodAction, "9ms", "", true},
+		{"flood zero duration", NetworkFloodAction, "0s", "", true},
 		{"flood seconds", NetworkFloodAction, "10", "", false},
 		{"flood default", NetworkFloodAction, "99999999", "", false},
 		{"down seconds", NetworkNICDownAction, "10", "", false},
+		{"down zero", NetworkNICDownAction, "0", "", false},
+		{"down days", NetworkNICDownAction, "1d 2h", "", false},
+		{"down invalid second operand", NetworkNICDownAction, "1d invalid", "", true},
+		{"down invalid", NetworkNICDownAction, "abc", "", true},
+		{"down negative", NetworkNICDownAction, "-2s", "", true},
 		{"down indefinite", NetworkNICDownAction, "-1", "", false},
 		{"scheduled flood", NetworkFloodAction, "10s", "* * * * *", false},
 		{"scheduled flood below minimum", NetworkFloodAction, "9ms", "* * * * *", true},
@@ -187,6 +194,22 @@ func TestNetworkDurationValidation(t *testing.T) {
 				t.Errorf("duration=%q schedule=%q: %v", tc.duration, tc.schedule, err)
 			}
 		})
+	}
+}
+
+func TestNetworkToolDurations(t *testing.T) {
+	for _, tc := range []struct{ duration, seconds string }{
+		{"500ms", "0.5"}, {"1m30s", "90"}, {"0.015s", "0.015"},
+	} {
+		for _, schedule := range []string{"", "* * * * *"} {
+			cmd := NetworkCommand{Duration: tc.duration, Schedule: schedule}
+			for name, convert := range map[string]func() (string, error){"down": cmd.NICDownDuration, "flood": cmd.IperfDuration} {
+				got, err := convert()
+				if err != nil || got != tc.seconds || cmd.Duration != tc.duration {
+					t.Errorf("%s duration=%q schedule=%q: got %q, stored %q, err %v", name, tc.duration, schedule, got, cmd.Duration, err)
+				}
+			}
+		}
 	}
 }
 
