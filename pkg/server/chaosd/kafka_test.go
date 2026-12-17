@@ -71,6 +71,52 @@ func TestKafkaFillConfig(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(dir, "other"))
 }
 
+func TestKafkaFillRejectsRedirectedRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		redirectDir bool
+		missing     bool
+	}{
+		{name: "file"},
+		{name: "directory", redirectDir: true},
+		{name: "directory with missing file", redirectDir: true, missing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, other := t.TempDir(), t.TempDir()
+			file := filepath.Join(dir, "server.properties")
+			dest := filepath.Join(other, "server.properties")
+			require.NoError(t, os.WriteFile(file, []byte("log.retention.bytes=12\n"), 0600))
+			cmd := core.NewKafkaCommand()
+			cmd.Action, cmd.ConfigFile, cmd.ReloadCommand = core.KafkaFillAction, file, "true"
+			cmd.MaxBytes = 1024
+			require.NoError(t, setRetentionBytes(cmd))
+
+			if !tc.missing {
+				require.NoError(t, os.WriteFile(dest, []byte("unrelated"), 0600))
+			}
+			require.NoError(t, os.Remove(file))
+			if tc.redirectDir {
+				require.NoError(t, os.Remove(dir))
+				require.NoError(t, os.Symlink(other, dir))
+			} else {
+				require.NoError(t, os.Symlink(dest, file))
+			}
+			marker := filepath.Join(other, "reloaded")
+			t.Setenv("RELOAD_MARKER", marker)
+			cmd.ReloadCommand = `: > "$RELOAD_MARKER"`
+			require.Error(t, KafkaAttack.Recover(core.Experiment{RecoverCommand: cmd.RecoverData()}, Environment{}))
+			require.NoFileExists(t, marker)
+			if tc.missing {
+				require.NoFileExists(t, dest)
+			} else {
+				data, err := os.ReadFile(dest)
+				require.NoError(t, err)
+				require.Equal(t, "unrelated", string(data))
+			}
+		})
+	}
+}
+
 func TestKafkaFillReloadFailure(t *testing.T) {
 	cmd := core.NewKafkaCommand()
 	cmd.Action, cmd.ConfigFile = core.KafkaFillAction, filepath.Join(t.TempDir(), "server.properties")

@@ -246,23 +246,38 @@ func attackKafkaFill(ctx context.Context, attack *core.KafkaCommand) (err error)
 }
 
 func recoverKafkaFill(attack *core.KafkaCommand) error {
-	target, err := resolveKafkaConfig(attack.ConfigFile)
+	if err := restoreKafkaConfig(attack); err != nil {
+		return perr.Wrap(err, "restore Kafka config")
+	}
+	return reloadKafka(attack.ReloadCommand)
+}
+
+func restoreKafkaConfig(attack *core.KafkaCommand) error {
+	// Fill saves the resolved absolute path. Check the parent separately so
+	// a redirected directory is also rejected when the file is missing.
+	if attack.OriginConfigPermissions != nil {
+		dir := filepath.Dir(attack.ConfigFile)
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return err
+		}
+		if resolved != dir {
+			return fmt.Errorf("saved Kafka config directory %q now points to %q", dir, resolved)
+		}
+	}
+
+	target, err := kafkaConfigAt(attack.ConfigFile)
 	if err != nil {
-		// Recovery can recreate a deleted file, but must not replace a dangling link.
-		if _, statErr := os.Lstat(attack.ConfigFile); !os.IsNotExist(statErr) {
+		if !os.IsNotExist(err) {
 			return err
 		}
 		target.name = attack.ConfigFile
 	}
-	// Legacy records have no permissions snapshot. Keep the current permissions
-	// in that case, or CreateTemp's owner-only access if the file was deleted.
+	// Legacy records retain the current permissions or, if deleted, CreateTemp's private mode.
 	if attack.OriginConfigPermissions != nil {
 		target.permissions = attack.OriginConfigPermissions
 	}
-	if err := target.replace([]byte(attack.OriginConfig)); err != nil {
-		return perr.Wrap(err, "restore Kafka config")
-	}
-	return reloadKafka(attack.ReloadCommand)
+	return target.replace([]byte(attack.OriginConfig))
 }
 
 func setRetentionBytes(attack *core.KafkaCommand) error {
@@ -289,7 +304,7 @@ func setRetentionBytes(attack *core.KafkaCommand) error {
 	attack.OriginConfigPermissions = target.permissions
 	if err := reloadKafka(attack.ReloadCommand); err != nil {
 		// Failed experiments cannot be recovered through RecoverAttack.
-		if restoreErr := target.replace(config); restoreErr != nil {
+		if restoreErr := restoreKafkaConfig(attack); restoreErr != nil {
 			return fmt.Errorf("%w, restoring the Kafka config also failed: %w", err, restoreErr)
 		}
 		return err
@@ -307,15 +322,23 @@ type kafkaConfigFile struct {
 }
 
 func resolveKafkaConfig(name string) (kafkaConfigFile, error) {
+	if !filepath.IsAbs(name) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return kafkaConfigFile{}, err
+		}
+		// Resolve links before cleaning any ".." components, including links in PWD.
+		name = wd + string(os.PathSeparator) + name
+	}
 	target, err := filepath.EvalSymlinks(name)
 	if err != nil {
 		return kafkaConfigFile{}, err
 	}
-	target, err = filepath.Abs(target)
-	if err != nil {
-		return kafkaConfigFile{}, err
-	}
-	info, err := os.Stat(target)
+	return kafkaConfigAt(target)
+}
+
+func kafkaConfigAt(target string) (kafkaConfigFile, error) {
+	info, err := os.Lstat(target)
 	if err != nil {
 		return kafkaConfigFile{}, err
 	}

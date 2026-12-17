@@ -95,12 +95,14 @@ func (networkAttack) Attack(options core.AttackConfig, env Environment) (err err
 			return perrors.WithStack(exec.Command("ifconfig", attack.Device, "down").Run())
 		}
 
-		// Keep the entire timed operation in one child so it can restore the
-		// interface even if Chaosd exits while the child is sleeping.
+		// Run the timed operation in a separate session so Ctrl+C in Chaosd's
+		// foreground process group cannot interrupt the wait or restoration.
 		const script = `ifconfig "$1" down && sleep "${@:3}" && ifconfig "$1" "$2" up`
 		args := []string{"-c", script, "network-down", attack.Device, attack.IPAddress}
 		args = append(args, strings.Fields(duration)...)
-		return perrors.WithStack(exec.Command("bash", args...).Run())
+		cmd := exec.Command("bash", args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		return perrors.WithStack(cmd.Run())
 	case core.NetworkFloodAction:
 		return env.Chaos.applyFlood(attack)
 	}
