@@ -30,8 +30,10 @@ import (
 
 type Environment struct {
 	//revive:disable-next-line:var-naming Preserve the public attack environment field.
-	AttackUid string
-	Chaos     *Server
+	AttackUid    string
+	Chaos        *Server
+	experimentID uint
+	runUID       string
 }
 
 type AttackType interface {
@@ -70,31 +72,40 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 		RecoverCommand: options.RecoverData(),
 		LaunchMode:     launchMode,
 	}
-	if err = s.expStore.Set(context.Background(), exp); err != nil {
-		err = perr.WithStack(err)
-		return
+	if err = s.expStore.CreateIfAvailable(context.Background(), exp); err != nil {
+		return uid, err
 	}
 
 	defer func() {
 		if err != nil {
-			if err := s.expStore.Update(context.Background(), uid, core.Error, err.Error(), options.RecoverData()); err != nil {
+			if err := s.expStore.UpdateByID(context.Background(), exp.ID, core.Error, err.Error(), options.RecoverData()); err != nil {
 				log.Error("failed to update experiment", zap.Error(err))
 			}
 			return
 		}
 
+		// The network transaction has already committed the immediate result.
+		if _, ok := attackType.(networkAttack); ok && options.Cron() == "" && exp.UsesNetworkRules() {
+			return
+		}
 		var newStatus string
 		if len(options.Cron()) > 0 {
 			newStatus = core.Scheduled
 		} else {
 			newStatus = core.Success
 		}
-		if err := s.expStore.Update(context.Background(), uid, newStatus, "", options.RecoverData()); err != nil {
-			log.Error("failed to update experiment", zap.Error(err))
+		if updateErr := s.expStore.UpdateByID(context.Background(), exp.ID, newStatus, "", options.RecoverData()); updateErr != nil {
+			if newStatus == core.Scheduled && exp.UsesNetworkRules() {
+				err = errors.Join(updateErr, s.Cron.Remove(exp.ID),
+					s.expStore.UpdateByID(context.Background(), exp.ID, core.Error, updateErr.Error(), options.RecoverData()))
+				return
+			}
+			log.Error("failed to update experiment", zap.Error(updateErr))
 		}
 	}()
 
 	env := s.newEnvironment(uid)
+	env.experimentID = exp.ID
 	if len(options.Cron()) > 0 {
 		if err = s.Cron.ScheduleRuns(exp, options.Cron(), scheduledRunFuncs(attackType, exp, env)); err != nil {
 			err = perr.WithStack(err)
@@ -116,6 +127,8 @@ func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environm
 		if err != nil {
 			return scheduler.RunFuncs{}, err
 		}
+		runEnv := env
+		runEnv.experimentID, runEnv.runUID = exp.ID, run.UID
 		var once sync.Once
 		publishRecovery := func() {
 			once.Do(func() {
@@ -126,26 +139,25 @@ func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environm
 			Attack: func() error {
 				var err error
 				if attack, ok := attackType.(earlyRecoveryAttack); ok {
-					err = attack.attackWithRecovery(options, env, publishRecovery)
+					err = attack.attackWithRecovery(options, runEnv, publishRecovery)
 				} else {
-					err = attackType.Attack(options, env)
+					err = attackType.Attack(options, runEnv)
 				}
 				if err == nil {
 					publishRecovery()
-				} else if cmd, ok := options.(*core.NetworkCommand); ok && cmd.RollbackFailed {
-					// A failed run has no recovery timer. Stop subsequent runs and
-					// retain the experiment UID for an explicit recovery attempt.
-					return errors.Join(err, env.Chaos.Cron.Remove(exp.ID),
-						env.Chaos.expStore.Update(context.Background(), exp.Uid, core.Error, err.Error(), cmd.RecoverData()))
 				}
 				return err
 			},
 			Recover: func() error {
-				return attackType.Recover(core.Experiment{
+				err := attackType.Recover(core.Experiment{
 					ID: exp.ID, Uid: exp.Uid, CreatedAt: exp.CreatedAt, UpdatedAt: exp.UpdatedAt,
 					Status: exp.Status, Message: exp.Message, Kind: exp.Kind, Action: exp.Action,
 					RecoverCommand: run.RecoverCommand, LaunchMode: exp.LaunchMode,
-				}, env)
+				}, runEnv)
+				if err != nil && exp.UsesNetworkRules() {
+					return errors.Join(err, env.Chaos.Cron.Remove(exp.ID))
+				}
+				return err
 			},
 		}, nil
 	}

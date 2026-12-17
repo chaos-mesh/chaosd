@@ -28,6 +28,14 @@ import (
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
 )
 
+// NetworkRuleChange is one experiment's delta, never a snapshot of other experiments.
+type NetworkRuleChange struct {
+	Remove bool
+	IPSet  *IPSetRule
+	Chains IptablesRuleList
+	TC     *TCRule
+}
+
 type IPSetRuleStore interface {
 	List(ctx context.Context) ([]*IPSetRule, error)
 	Set(ctx context.Context, rule *IPSetRule) error

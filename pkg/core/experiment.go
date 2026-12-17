@@ -64,6 +64,9 @@ type ExperimentStore interface {
 	ListByStatus(ctx context.Context, status string) ([]*Experiment, error)
 	FindByUid(ctx context.Context, uid string) (*Experiment, error)
 	Set(ctx context.Context, exp *Experiment) error
+	CreateIfAvailable(ctx context.Context, exp *Experiment) error
+	SaveNetwork(ctx context.Context, exp *Experiment, change *NetworkRuleChange) error
+	UpdateByID(ctx context.Context, id uint, status, msg, command string) error
 	Update(ctx context.Context, uid, status, msg string, command string) error
 }
 
@@ -82,7 +85,20 @@ type Experiment struct {
 	RecoverCommand string `json:"recover_command"`
 	LaunchMode     string `json:"launch_mode"`
 
+	// NetworkPending survives an interrupted rule change. NetworkRun identifies
+	// the scheduled run that owns the live rules until its timer cleans up.
+	NetworkPending bool   `json:"-"`
+	NetworkRun     string `json:"-"`
+
 	cachedRequestCommand AttackConfig
+}
+
+func (exp *Experiment) UsesNetworkRules() bool {
+	if exp.Kind != NetworkAttack {
+		return false
+	}
+	cmd := NetworkCommand{CommonAttackConfig: CommonAttackConfig{Action: exp.Action}}
+	return cmd.NeedApplyTC() || exp.Action == NetworkPartitionAction
 }
 
 func (exp *Experiment) GetRequestCommand() (AttackConfig, error) {

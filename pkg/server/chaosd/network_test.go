@@ -127,8 +127,8 @@ func TestRecoverTCQueryFailure(t *testing.T) {
 	queryErr := errors.New("TC rule query failed")
 	// A nil daemon makes any SetTcs call fail before it can change host rules.
 	server := &Server{ruleLockPath: filepath.Join(t.TempDir(), "network.lock"), tcRule: &failingTCQueryStore{err: queryErr}}
-	if err := server.recoverNetworkRules(uuid.NewString()); !errors.Is(err, queryErr) {
-		t.Fatalf("recoverNetworkRules error = %v, want query error", err)
+	if _, err := server.savedRules(); !errors.Is(err, queryErr) {
+		t.Fatalf("savedRules error = %v, want query error", err)
 	}
 }
 
@@ -238,6 +238,7 @@ func openNetworkServer(t *testing.T, path string, d *recordingDaemon) (*Server, 
 	require.NoError(t, err)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { sqlDB.Close() })
 	store := &dbstore.DB{DB: db}
 	exps, runs := experiment.NewStore(store), experiment.NewRunStore(store)
@@ -280,7 +281,10 @@ func TestNetworkReplay(t *testing.T) {
 			require.Equal(t, "ACCEPT", chains[0].Target)
 			require.Equal(t, "DROP", chains[1].Target)
 			if tc.legacy {
-				// Retain only the columns available before chain targets were stored.
+				// Retain only columns from before rule replay and recovery intents.
+				for _, col := range []string{"network_pending", "network_run"} {
+					require.NoError(t, db.Exec("ALTER TABLE experiments DROP COLUMN "+col).Error)
+				}
 				for _, col := range []string{"target", "device", "tcp_flags"} {
 					require.NoError(t, db.Exec("ALTER TABLE iptables_rules DROP COLUMN "+col).Error)
 				}

@@ -35,6 +35,7 @@ import (
 	"github.com/chaos-mesh/chaosd/pkg/server/utils"
 	"github.com/chaos-mesh/chaosd/pkg/store/dbstore"
 	"github.com/chaos-mesh/chaosd/pkg/store/experiment"
+	"github.com/chaos-mesh/chaosd/pkg/store/network"
 )
 
 func newAttackRouter(t *testing.T) (*gin.Engine, core.ExperimentStore) {
@@ -54,9 +55,11 @@ func newAttackTestServer(t *testing.T) (*gin.Engine, *HttpServer) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sqlDB.Close() })
-	store := experiment.NewStore(&dbstore.DB{DB: db})
-	runs := experiment.NewRunStore(&dbstore.DB{DB: db})
-	chaos := chaosd.NewServer(nil, store, runs, nil, nil, nil, nil, scheduler.NewScheduler(runs, store))
+	storage := &dbstore.DB{DB: db}
+	store := experiment.NewStore(storage)
+	runs := experiment.NewRunStore(storage)
+	chaos := chaosd.NewServer(nil, store, runs, network.NewIPSetRuleStore(storage), network.NewIptablesRuleStore(storage),
+		network.NewTCRuleStore(storage), nil, scheduler.NewScheduler(runs, store))
 	router := gin.New()
 	router.Use(utils.MWHandleErrors())
 	server := NewServer(nil, chaos, store)
@@ -388,6 +391,16 @@ func TestAttackInputRoutes(t *testing.T) {
 	post("vm", `{"vm-name":"test"}`)
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`)
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","percent":"125%"}`)
+}
+
+func TestNetworkUIDConflict(t *testing.T) {
+	router, _ := newAttackRouter(t)
+	const body = `{"uid":"scheduled-delay","action":"delay","device":"test0","latency":"10ms","schedule":"@every 1h","duration":"1m"}`
+	requestAttack(t, router, http.MethodPost, "/api/attack/network", body, http.StatusOK)
+	response := requestAttack(t, router, http.MethodPost, "/api/attack/network", body, http.StatusBadRequest)
+	if !strings.Contains(response.Body.String(), "already in use") {
+		t.Fatal(response.Body.String())
+	}
 }
 
 func TestScheduledFloodRoute(t *testing.T) {

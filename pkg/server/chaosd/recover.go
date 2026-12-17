@@ -34,11 +34,15 @@ func (s *Server) RecoverAttack(uid string) error {
 		return perr.Errorf("experiment %s not found", uid)
 	}
 
+	if exp.UsesNetworkRules() || canRetryNetworkRollback(exp) {
+		return s.recoverNetworkRules(exp, "")
+	}
+
 	if exp.Status == core.Destroyed {
 		return nil
 	}
 
-	if exp.Status != core.Success && exp.Status != core.Scheduled && !canRetryNetworkRollback(exp) {
+	if exp.Status != core.Success && exp.Status != core.Scheduled {
 		return perr.Errorf("can not recover %s experiment", exp.Status)
 	}
 
@@ -91,7 +95,7 @@ func (s *Server) RecoverAttack(uid string) error {
 		}
 	}
 
-	if err := s.expStore.Update(context.Background(), uid, core.Destroyed, "", exp.RecoverCommand); err != nil {
+	if err := s.expStore.UpdateByID(context.Background(), exp.ID, core.Destroyed, "", exp.RecoverCommand); err != nil {
 		return perr.WithStack(err)
 	}
 	return nil

@@ -47,7 +47,7 @@ type NetworkCommand struct {
 
 	Direction string `json:"direction,omitempty"`
 
-	// Only a failed rollback permits manual recovery of a failed network attack.
+	// Read older recovery snapshots that predate persisted network intents.
 	RollbackFailed bool `json:"rollback-failed,omitempty" swaggerignore:"true"`
 
 	// used for DNS attack
