@@ -15,6 +15,9 @@ package attack
 
 import (
 	"github.com/spf13/cobra"
+	"go.uber.org/fx"
+
+	"github.com/chaos-mesh/chaosd/cmd/server"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
@@ -49,5 +52,18 @@ func NewAttackCommand() *cobra.Command {
 
 func SetScheduleFlags(cmd *cobra.Command, conf *core.SchedulerConfig) {
 	cmd.Flags().StringVar(&conf.Duration, "duration", "",
-		"Fault duration, e.g. 30s or 5m")
+		"Optional positive I/O duration, e.g. 30s or 5m")
+}
+
+// Flag registration writes defaults into the bound fields. Give each subcommand
+// its own options and copy persistent flags only after Cobra has parsed them.
+func addAttackSubcommands[T any](parent *cobra.Command, newOptions func() *T, bindPersistent func(*T), commands ...func(fx.Option, *T) *cobra.Command) {
+	for _, command := range commands {
+		options := newOptions()
+		dep := fx.Options(server.Module, fx.Provide(func() *T {
+			bindPersistent(options)
+			return options
+		}))
+		parent.AddCommand(command(dep, options))
+	}
 }

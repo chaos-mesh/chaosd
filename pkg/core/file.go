@@ -15,6 +15,7 @@ package core
 
 import (
 	"encoding/json"
+	"strconv"
 
 	"github.com/pingcap/errors"
 )
@@ -63,12 +64,13 @@ func (n *FileCommand) Validate() error {
 		return err
 	}
 	switch n.Action {
-	case FileCreateAction:
-		return n.validFileCreate()
+	case FileCreateAction, FileDeleteAction:
+		if (n.FileName == "") == (n.DirName == "") {
+			return errors.New("exactly one of file-name and dir-name is required")
+		}
+		return nil
 	case FileModifyPrivilegeAction:
 		return n.validFileModify()
-	case FileDeleteAction:
-		return n.validFileDelete()
 	case FileRenameAction:
 		return n.validFileRename()
 	case FileAppendAction:
@@ -80,29 +82,15 @@ func (n *FileCommand) Validate() error {
 	}
 }
 
-func (n *FileCommand) validFileCreate() error {
-	if len(n.FileName) == 0 && len(n.DirName) == 0 {
-		return errors.New("one of file-name and dir-name is required")
-	}
-
-	return nil
-}
-
 func (n *FileCommand) validFileModify() error {
 	if len(n.FileName) == 0 {
 		return errors.New("file name is required")
 	}
 
-	if n.Privilege == 0 {
-		return errors.New("file privilege is required")
-	}
-
-	return nil
-}
-
-func (n *FileCommand) validFileDelete() error {
-	if len(n.FileName) == 0 && len(n.DirName) == 0 {
-		return errors.New("one of file-name and dir-name is required")
+	// FileTool passes the decimal digits directly to chmod.
+	digits := strconv.FormatUint(uint64(n.Privilege), 10)
+	if _, err := strconv.ParseUint(digits, 8, 12); err != nil || n.Privilege == 0 {
+		return errors.New("privilege must be nonzero octal digits up to 7777")
 	}
 
 	return nil
@@ -121,6 +109,9 @@ func (n *FileCommand) validFileAppend() error {
 		return errors.New("file-name is required")
 	}
 
+	if n.Count < 0 {
+		return errors.New("append count cannot be negative")
+	}
 	if len(n.Data) == 0 {
 		return errors.New("append data is required")
 	}
@@ -133,6 +124,9 @@ func (n *FileCommand) validFileReplace() error {
 		return errors.New("file-name is required")
 	}
 
+	if n.Line < 0 {
+		return errors.New("line cannot be negative")
+	}
 	if len(n.OriginStr) == 0 || len(n.DestStr) == 0 {
 		return errors.New("both origin and destination string are required")
 	}

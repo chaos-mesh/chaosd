@@ -19,34 +19,28 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaosd/cmd/server"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 func NewKafkaAttackCommand(uid *string) *cobra.Command {
-	options := core.NewKafkaCommand()
-	dep := fx.Options(
-		server.Module,
-		fx.Provide(func() *core.KafkaCommand {
-			options.UID = *uid
-			return options
-		}),
-	)
-
 	cmd := &cobra.Command{
 		Use:   "kafka <subcommand>",
 		Short: "Inject faults into Kafka",
 	}
 
-	cmd.AddCommand(
-		NewKafkaFillCommand(dep, options),
-		NewKafkaFloodCommand(dep, options),
-		NewKafkaIOCommand(dep, options),
+	var topic string
+	addAttackSubcommands(cmd, core.NewKafkaCommand, func(options *core.KafkaCommand) {
+		options.UID = *uid
+		options.Topic = topic
+	},
+		NewKafkaFillCommand,
+		NewKafkaFloodCommand,
+		NewKafkaIOCommand,
 	)
 
-	cmd.PersistentFlags().StringVarP(&options.Topic, "topic", "T", "", "Kafka topic to attack")
+	cmd.PersistentFlags().StringVarP(&topic, "topic", "T", "", "Kafka topic to attack")
 	_ = cmd.MarkPersistentFlagRequired("topic")
 
 	return cmd
@@ -68,6 +62,7 @@ func NewKafkaFillCommand(dep fx.Option, options *core.KafkaCommand) *cobra.Comma
 	cmd.Flags().StringVarP(&options.Username, "username", "u", "", "SASL username, or empty to disable authentication")
 	cmd.Flags().StringVarP(&options.Password, "password", "p", "", "SASL password")
 	cmd.Flags().StringVarP(&options.AuthMechanism, "auth-mechanism", "a", "sasl/plain", "SASL mechanism: sasl/plain, sasl/scram-sha-256, or sasl/scram-sha-512")
+	cmd.Flags().StringVarP(&options.ConfigFile, "config", "c", "/etc/kafka/server.properties", "Path to the local Kafka server configuration file")
 	cmd.Flags().UintVarP(&options.MessageSize, "size", "s", 4*1024, "Message payload size in bytes")
 	cmd.Flags().Uint64VarP(&options.MaxBytes, "max-bytes", "m", 1<<34, "Target total bytes to write")
 	cmd.Flags().StringVarP(&options.ReloadCommand, "reload-cmd", "r", "", "Shell command to reload Kafka configuration")

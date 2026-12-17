@@ -15,7 +15,10 @@ package core
 
 import (
 	"encoding/json"
+	"math"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/pkg/errors"
 )
@@ -47,16 +50,18 @@ type KafkaCommand struct {
 	Action KafkaAttackAction `json:"action"`
 	Topic  string            `json:"topic,omitempty"`
 
-	// options for fill and flood attack
+	// Broker and authentication options for all actions
 	Host          string `json:"host,omitempty"`
 	Port          uint16 `json:"port,omitempty"`
 	Username      string `json:"username,omitempty"`
 	Password      string `json:"password,omitempty"`
 	AuthMechanism string `json:"authMechanism,omitempty"`
-	MessageSize   uint   `json:"messageSize,omitempty"`
-	MaxBytes      uint64 `json:"maxBytes,omitempty"`
+
+	// options for fill and flood
+	MessageSize uint `json:"messageSize,omitempty"`
 
 	// options for fill attack
+	MaxBytes      uint64 `json:"maxBytes,omitempty"`
 	ReloadCommand string `json:"reloadCommand,omitempty"`
 
 	// options for flood attack
@@ -69,30 +74,67 @@ type KafkaCommand struct {
 	NonReadable bool `json:"nonReadable,omitempty"`
 	NonWritable bool `json:"nonWritable,omitempty"`
 
-	// recover data for io attack
-	OriginModeOfFiles map[string]uint32 `json:"originModeOfFiles,omitempty"`
-	OriginConfig      string            `json:"originConfig,omitempty"`
+	// Recovery data for io and fill.
+	OriginModeOfFiles       map[string]uint32       `json:"originModeOfFiles,omitempty"`
+	OriginConfig            string                  `json:"originConfig,omitempty"`
+	OriginConfigPermissions *KafkaConfigPermissions `json:"originConfigPermissions,omitempty" swaggerignore:"true"`
+}
+
+// KafkaConfigPermissions records the permissions of the file whose contents were saved.
+type KafkaConfigPermissions struct {
+	Mode os.FileMode `json:"mode"`
+	UID  uint32      `json:"uid"`
+	GID  uint32      `json:"gid"`
 }
 
 func (c *KafkaCommand) Validate() error {
-	if c.Topic == "" {
+	if err := c.CommonAttackConfig.Validate(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.Topic) == "" {
 		return errors.New("topic is required")
 	}
-
+	if strings.TrimSpace(c.Host) == "" || c.Port == 0 {
+		return errors.New("broker host and port are required")
+	}
 	if err := c.validateAuthMechanism(); err != nil {
 		return err
 	}
-
+	if c.Action == KafkaFillAction || c.Action == KafkaFloodAction {
+		if c.MessageSize == 0 || c.MessageSize > math.MaxInt {
+			return errors.New("messageSize must be a positive integer that fits in int")
+		}
+	}
 	switch c.Action {
 	case KafkaFillAction:
-		return c.validateFillAction()
+		if c.MaxBytes == 0 {
+			return errors.New("maxBytes must be positive")
+		}
+		if strings.TrimSpace(c.ReloadCommand) == "" {
+			return errors.New("reloadCommand is required")
+		}
+		if err := validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY); err != nil {
+			return err
+		}
+		// Fill replaces the target, leaving the symlink in place.
+		target, err := filepath.EvalSymlinks(c.ConfigFile)
+		if err != nil {
+			return errors.Wrap(err, "configFile")
+		}
+		return validateConfigDirectory(target, "Kafka")
 	case KafkaFloodAction:
-		return c.validateFloodAction()
+		if c.Threads == 0 || c.Threads > math.MaxInt {
+			return errors.New("threads must be a positive integer that fits in int")
+		}
 	case KafkaIOAction:
-		return c.validateIOAction()
+		if !c.NonReadable && !c.NonWritable {
+			return errors.New("at least one of non-readable or non-writable is required")
+		}
+		return validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY)
 	default:
 		return errors.Errorf("invalid action: %s", c.Action)
 	}
+	return nil
 }
 
 func (c *KafkaCommand) validateAuthMechanism() error {
@@ -101,60 +143,11 @@ func (c *KafkaCommand) validateAuthMechanism() error {
 	}
 
 	switch KafkaAuthMechanism(c.AuthMechanism) {
-	case SaslPlain:
-		fallthrough
-	case SaslScram512:
-		fallthrough
-	case SaslScream256:
-		fallthrough
-	case AuthMechanismEmpty:
+	case SaslPlain, SaslScram512, SaslScream256, AuthMechanismEmpty:
 		return nil
 	default:
 		return errors.Errorf("invalid auth mechanism: %s", c.AuthMechanism)
 	}
-}
-
-func (c *KafkaCommand) validateDSNAndMessageSize() error {
-	if c.Host == "" {
-		return errors.New("host is required")
-	}
-	if c.Port == 0 {
-		return errors.New("port is required")
-	}
-	if c.MessageSize == 0 {
-		return errors.New("message size is required")
-	}
-	return nil
-}
-
-func (c *KafkaCommand) validateFillAction() error {
-	if c.MaxBytes == 0 {
-		return errors.New("max bytes is required")
-	}
-	if c.ReloadCommand == "" {
-		return errors.New("reload command is required")
-	}
-	if _, err := os.Stat(c.ConfigFile); errors.Is(err, os.ErrNotExist) {
-		return errors.Errorf("config file %s not exists", c.ConfigFile)
-	}
-	return c.validateDSNAndMessageSize()
-}
-
-func (c *KafkaCommand) validateFloodAction() error {
-	if c.Threads == 0 {
-		return errors.New("threads is required")
-	}
-	return c.validateDSNAndMessageSize()
-}
-
-func (c *KafkaCommand) validateIOAction() error {
-	if _, err := os.Stat(c.ConfigFile); errors.Is(err, os.ErrNotExist) {
-		return errors.Errorf("config file %s not exists", c.ConfigFile)
-	}
-	if !c.NonReadable && !c.NonWritable {
-		return errors.New("at least one of non-readable or non-writable is required")
-	}
-	return nil
 }
 
 func (c KafkaCommand) String() string {

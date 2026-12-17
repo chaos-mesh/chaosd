@@ -117,6 +117,11 @@ func (attackHTTP) Recover(exp core.Experiment, _ Environment) error {
 		return errors.Errorf("AttackConfig -> *HTTPAttackConfig meet error")
 	}
 
+	if attack.Action == core.HTTPRequestAction {
+		// Requests do not start a proxy.
+		return nil
+	}
+
 	proc, err := process.NewProcess(int32(attack.ProxyPID))
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

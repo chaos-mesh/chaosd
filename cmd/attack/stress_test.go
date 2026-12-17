@@ -47,6 +47,34 @@ func TestStressMemFlags(t *testing.T) {
 	}
 }
 
+func TestStressMemSizeArguments(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		valid bool
+	}{
+		{[]string{"--size", "100"}, true},
+		{[]string{"--size", "100MiB"}, true},
+		{[]string{"--size", "100 MiB"}, false},
+		{[]string{"--size", " 100MiB"}, false},
+		{[]string{"--size", "100", "MiB"}, false},
+	} {
+		options := core.NewStressCommand()
+		cmd := NewStressMemCommand(fx.Options(), options)
+		if err := cmd.ParseFlags(tc.args); err != nil {
+			t.Fatal(err)
+		}
+		err := cmd.ValidateArgs(cmd.Flags().Args())
+		if err == nil {
+			options.Action = core.StressMemAction
+			options.CompleteDefaults()
+			err = options.Validate()
+		}
+		if (err == nil) != tc.valid {
+			t.Errorf("args %q: expected valid=%t, got %v", tc.args, tc.valid, err)
+		}
+	}
+}
+
 func TestStressAttackMemFlags(t *testing.T) {
 	uid := ""
 	cmd := NewStressAttackCommand(&uid)

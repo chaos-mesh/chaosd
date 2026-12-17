@@ -123,6 +123,18 @@ Add `--CA ca.crt` to require a client certificate signed by that CA.
 Clients must trust the server certificate and provide their client certificate and key for mutual TLS.
 The plain HTTP port continues to expose health and version in both TLS modes.
 
+## Specify durations
+
+Use Go durations such as `500ms`, `1.5s` or `1m30s` in the CLI and HTTP API.
+Scheduled attacks require a positive `duration` except for HTTP `request`.
+Scheduled HTTP requests finish after `count` GETs. An optional positive `duration` controls when the scheduler closes the run. It does not set a request timeout.
+For immediate disk reads and writes, supply a positive duration or omit it to let the I/O finish naturally.
+
+- Immediate network `down` and `flood` also accept bare seconds. For `down`, `-1` leaves the interface down. For `flood`, `0` runs indefinitely. Timed floods require at least 10 ms.
+- JVM `latency` and `mysql` also accept integer milliseconds. For example, `"latency": 1500` and `"latency": "1.5s"` are equivalent. Fractional milliseconds round up.
+- Redis key expiration uses `PEXPIRE` for fractional seconds such as `1.5s`. Allow that command in Redis if you use fractional seconds. Fractional milliseconds round up. Whole seconds and `0` (immediate expiration) still use `EXPIRE`.
+- Network delay, network jitter and HTTP delay must be non-negative. Clock offsets can be negative.
+
 ## Preserve experiment state
 
 Chaosd stores `chaosd.dat` beside the executable, and that directory must be writable by the account running stateful commands.

@@ -19,38 +19,30 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaosd/cmd/server"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 func NewNetworkAttackCommand(uid *string) *cobra.Command {
-	options := core.NewNetworkCommand()
-	dep := fx.Options(
-		server.Module,
-		fx.Provide(func() *core.NetworkCommand {
-			options.UID = *uid
-			return options
-		}),
-	)
-
 	cmd := &cobra.Command{
 		Use:   "network <subcommand>",
 		Short: "Inject network faults",
 	}
 
-	cmd.AddCommand(
-		NewNetworkDelayCommand(dep, options),
-		NewNetworkLossCommand(dep, options),
-		NewNetworkCorruptCommand(dep, options),
-		NetworkDuplicateCommand(dep, options),
-		NetworkPartitionCommand(dep, options),
-		NetworkDNSCommand(dep, options),
-		NewNetworkPortOccupiedCommand(dep, options),
-		NewNetworkBandwidthCommand(dep, options),
-		NewNICDownCommand(dep, options),
-		NewNetworkFloodCommand(dep, options),
+	addAttackSubcommands(cmd, core.NewNetworkCommand, func(options *core.NetworkCommand) {
+		options.UID = *uid
+	},
+		NewNetworkDelayCommand,
+		NewNetworkLossCommand,
+		NewNetworkCorruptCommand,
+		NetworkDuplicateCommand,
+		NetworkPartitionCommand,
+		NetworkDNSCommand,
+		NewNetworkPortOccupiedCommand,
+		NewNetworkBandwidthCommand,
+		NewNICDownCommand,
+		NewNetworkFloodCommand,
 	)
 
 	return cmd
@@ -288,7 +280,7 @@ func NewNetworkFloodCommand(dep fx.Option, options *core.NetworkCommand) *cobra.
 	cmd.Flags().StringVarP(&options.IPAddress, "ip", "i", "", "Destination iperf server IP address (required)")
 	cmd.Flags().StringVarP(&options.Port, "port", "p", "", "Destination iperf server port (required)")
 	cmd.Flags().Int32VarP(&options.Parallel, "parallel", "", 1, "Number of parallel iperf client streams")
-	cmd.Flags().StringVarP(&options.Duration, "duration", "", "99999999", "How long to generate traffic, in seconds")
+	cmd.Flags().StringVarP(&options.Duration, "duration", "", "99999999", "Duration such as 500ms or 1m30s, or seconds (minimum 10ms, 0 runs indefinitely)")
 
 	return cmd
 }
@@ -306,6 +298,6 @@ func NewNICDownCommand(dep fx.Option, options *core.NetworkCommand) *cobra.Comma
 	}
 
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
-	SetScheduleFlags(cmd, &options.SchedulerConfig)
+	cmd.Flags().StringVar(&options.Duration, "duration", "", "Duration such as 500ms or 1m30s, or seconds (required, -1 leaves it down)")
 	return cmd
 }

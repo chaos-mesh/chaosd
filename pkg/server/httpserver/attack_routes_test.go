@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,6 +39,12 @@ import (
 
 func newAttackRouter(t *testing.T) (*gin.Engine, core.ExperimentStore) {
 	t.Helper()
+	router, server := newAttackTestServer(t)
+	return router, server.exp
+}
+
+func newAttackTestServer(t *testing.T) (*gin.Engine, *HttpServer) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "experiments.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -48,11 +55,13 @@ func newAttackRouter(t *testing.T) (*gin.Engine, core.ExperimentStore) {
 	}
 	t.Cleanup(func() { sqlDB.Close() })
 	store := experiment.NewStore(&dbstore.DB{DB: db})
-	chaos := chaosd.NewServer(nil, store, nil, nil, nil, nil, nil, scheduler.Scheduler{})
+	runs := experiment.NewRunStore(&dbstore.DB{DB: db})
+	chaos := chaosd.NewServer(nil, store, runs, nil, nil, nil, nil, scheduler.NewScheduler(runs, store))
 	router := gin.New()
 	router.Use(utils.MWHandleErrors())
-	NewServer(nil, chaos, store).handler(router)
-	return router, store
+	server := NewServer(nil, chaos, store)
+	server.handler(router)
+	return router, server
 }
 
 func requestAttack(t *testing.T, router *gin.Engine, method, path, body string, status int) *httptest.ResponseRecorder {
@@ -240,6 +249,16 @@ func TestStressAttackRoute(t *testing.T) {
 	const path = "/api/attack/stress"
 
 	for _, body := range []string{
+		`{"action":"mem"}`,
+		`{"action":"mem","size":"0MiB"}`,
+		`{"action":"mem","size":"-1M"}`,
+		`{"action":"mem","size":"1c"}`,
+		`{"action":"mem","size":"1MiB1KiB"}`,
+		`{"action":"mem","size":"1 MiB"}`,
+		`{"action":"mem","size":"100MiB "}`,
+		`{"action":"mem","size":"101%"}`,
+		`{"action":"mem","size":"1M","workers":-1}`,
+		`{"action":"mem","size":"1","workers":2}`,
 		`{"action":"cpu","workers":1}`,
 		`{"action":"cpu","load":50}`,
 		`{"action":"cpu","workers":0,"load":50}`,
@@ -257,6 +276,8 @@ func TestStressAttackRoute(t *testing.T) {
 		{`{"action":"cpu","workers":1,"load":1}`, 1, 1},
 		{`{"action":"cpu","workers":-1,"load":100}`, 100, -1},
 		{`{"action":"mem","size":"100MiB"}`, 0, 1},
+		{`{"action":"mem","size":"12.5%"}`, 0, 1},
+		{`{"action":"mem","size":"1M"}`, 0, 1},
 		{`{"action":"mem","size":"100MiB","workers":0}`, 0, 1},
 		{`{"action":"mem","size":"100MiB","workers":2}`, 0, 2},
 	} {
@@ -264,5 +285,126 @@ func TestStressAttackRoute(t *testing.T) {
 		if got := attack.delivered; got.Load != tc.load || got.Workers != tc.workers {
 			t.Errorf("%s: got load=%d workers=%d", tc.body, got.Load, got.Workers)
 		}
+	}
+}
+
+type captureAttack struct {
+	delivered core.AttackConfig
+}
+
+func (a *captureAttack) Attack(options core.AttackConfig, _ chaosd.Environment) error {
+	a.delivered = options
+	return nil
+}
+
+func (*captureAttack) Recover(core.Experiment, chaosd.Environment) error { return nil }
+
+func TestAttackInputRoutes(t *testing.T) {
+	attack := &captureAttack{}
+	for _, target := range []*chaosd.AttackType{
+		&chaosd.NetworkAttack, &chaosd.DiskServerAttack, &chaosd.JVMAttack,
+		&chaosd.RedisAttack, &chaosd.VMAttack, &chaosd.FileAttack, &chaosd.HTTPAttack, &chaosd.ClockAttack,
+	} {
+		original := *target
+		*target = attack
+		t.Cleanup(func() { *target = original })
+	}
+	router, _ := newAttackRouter(t)
+	const flood = `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","duration":"10"`
+	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":"1mbps","limit":1,"buffer":1`
+	write := fmt.Sprintf(`{"action":"write-payload","path":%q,"size":"1M"`, t.TempDir())
+	for _, tc := range []struct{ kind, body string }{
+		{"network", flood + `,"parallel":0}`},
+		{"network", `{"action":"down","device":"eth0","duration":"abc"}`},
+		{"network", `{"action":"delay","device":"eth0","latency":"-1ms"}`},
+		{"network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"-1ms"}`},
+		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"-1ms"}`},
+		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"500ms","schedule":"* * * * *"}`},
+		{"clock", fmt.Sprintf(`{"pid":%d,"time-offset":"-1s","schedule":"* * * * *"}`, os.Getpid())},
+		{"jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":"invalid"}`},
+		{"network", `{"action":"bandwidth","rate":"1mbps","limit":1,"buffer":1}`},
+		{"network", bandwidth + `,"peakrate":1}`},
+		{"network", bandwidth + `,"minburst":1}`},
+		{"disk", write + `,"payload-process-num":0}`},
+		{"disk", write + `,"payload-process-num":256}`},
+		{"disk", `{"action":"write-payload","size":"1c","payload-process-num":2}`},
+		{"jvm", `{"action":"gc","pid":-1}`},
+		{"redis", `{"action":"stop","addr":"localhost:26379"}`},
+		{"redis", `{"action":"restart","addr":"localhost:26379","conf":"missing.conf"}`},
+		{"vm", `{}`},
+		{"file", `{"action":"create","file-name":"a","dir-name":"b"}`},
+		{"file", `{"action":"delete","file-name":"a","dir-name":"b"}`},
+		{"file", `{"action":"modify","file-name":"a","privilege":688}`},
+		{"file", `{"action":"append","file-name":"a","data":"x","count":-1}`},
+		{"file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":-1}`},
+	} {
+		t.Run(tc.kind+"/"+tc.body, func(t *testing.T) {
+			requestAttack(t, router, http.MethodPost, "/api/attack/"+tc.kind, tc.body, http.StatusBadRequest)
+			if attack.delivered != nil {
+				t.Fatalf("invalid input reached dispatch: %+v", attack.delivered)
+			}
+		})
+	}
+	post := func(kind, body string) core.AttackConfig {
+		t.Helper()
+		attack.delivered = nil
+		requestAttack(t, router, http.MethodPost, "/api/attack/"+kind, body, http.StatusOK)
+		return attack.delivered
+	}
+	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 {
+		t.Errorf("parallel = %d", cmd.Parallel)
+	}
+	post("network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"0s"}`)
+	delay := post("http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1.5s"}`).(*core.HTTPAttackConfig)
+	if got := delay.Config.Rules[0].Actions.Delay; got == nil || *got != "1500ms" {
+		t.Errorf("proxy delay = %v", got)
+	}
+	post("network", bandwidth+"}")
+	post("network", bandwidth+`,"peakrate":10,"minburst":1}`)
+	if cmd := post("disk", write+"}").(*core.DiskAttackConfig); cmd.Kind != core.DiskServerAttack || len(*cmd.DdOptions) != 2 {
+		t.Errorf("expected one worker and remainder for disk-server: %+v", cmd)
+	}
+	if cmd := post("jvm", `{"action":"gc","pid":42}`).(*core.JVMCommand); cmd.Port != 9288 {
+		t.Errorf("port = %d", cmd.Port)
+	}
+	if cmd := post("file", `{"action":"append","file-name":"a","data":"x","count":0}`).(*core.FileCommand); cmd.Count != 1 {
+		t.Errorf("count = %d", cmd.Count)
+	}
+	post("file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":0}`)
+	for _, latency := range []string{"1500", `"1.5s"`} {
+		cmd := post("jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":`+latency+"}").(*core.JVMCommand)
+		if cmd.LatencyDuration != 1500 || !strings.Contains(cmd.RecoverData(), `"latency":1500`) {
+			t.Errorf("latency %s: %s", latency, cmd.RecoverData())
+		}
+	}
+	post("jvm", `{"action":"return","pid":42,"class":"Example","method":"sendEmail"}`)
+	post("vm", `{"vm-name":"test"}`)
+	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`)
+	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","percent":"125%"}`)
+}
+
+func TestScheduledFloodRoute(t *testing.T) {
+	original := chaosd.NetworkAttack
+	attack := &captureAttack{}
+	chaosd.NetworkAttack = attack
+	t.Cleanup(func() { chaosd.NetworkAttack = original })
+	router, store := newAttackRouter(t)
+	requestAttack(t, router, http.MethodPost, "/api/attack/network",
+		`{"uid":"scheduled-flood","action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","schedule":"* * * * *","duration":"1m"}`, http.StatusOK)
+	exp, err := store.FindByUid(context.Background(), "scheduled-flood")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if exp.Status != core.Scheduled || attack.delivered != nil {
+		t.Fatalf("status = %s, immediate attack = %v", exp.Status, attack.delivered)
+	}
+	cfg, err := exp.GetRequestCommand()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flood := cfg.(*core.NetworkCommand)
+	seconds, err := flood.IperfDuration()
+	if err != nil || seconds != "60" || flood.Duration != "1m" {
+		t.Errorf("iperf seconds = %q, scheduled duration = %q, error = %v", seconds, flood.Duration, err)
 	}
 }

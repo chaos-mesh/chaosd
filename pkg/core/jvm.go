@@ -16,6 +16,8 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
+	"time"
 
 	"github.com/pingcap/errors"
 
@@ -102,8 +104,8 @@ type JVMCommand struct {
 	// or the exception message needs to throw in action `mysql`
 	ThrowException string `json:"exception,omitempty"`
 
-	// the latency duration for action 'latency'
-	// or the latency duration in action `mysql`
+	// Delay for latency and mysql. Accepts integer milliseconds or a Go duration
+	// string such as "1.5s". Recovery records use integer milliseconds.
 	LatencyDuration int `json:"latency,omitempty"`
 
 	// btm rule file path for action 'rule-file'
@@ -175,13 +177,64 @@ type BytemanTemplateSpec struct {
 	StressValue     string
 }
 
+// SetLatency retains the integer millisecond syntax used by the CLI.
+func (j *JVMCommand) SetLatency(value string) error {
+	if ms, err := strconv.ParseInt(value, 0, strconv.IntSize); err == nil {
+		j.LatencyDuration = int(ms)
+		return nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d < 0 {
+		return errors.New("latency must be a non-negative duration or integer milliseconds")
+	}
+	// Round up so a positive delay never disappears in Thread.sleep.
+	ms := d.Milliseconds()
+	if d%time.Millisecond != 0 {
+		ms++
+	}
+	j.LatencyDuration = int(ms)
+	return nil
+}
+
+// UnmarshalJSON also accepts duration strings without changing the stored field type.
+func (j *JVMCommand) UnmarshalJSON(data []byte) error {
+	type command JVMCommand
+	input := struct {
+		*command
+		Latency json.RawMessage `json:"latency"`
+	}{command: (*command)(j)}
+	if err := json.Unmarshal(data, &input); err != nil || len(input.Latency) == 0 {
+		return err
+	}
+	if input.Latency[0] != '"' {
+		return json.Unmarshal(input.Latency, &j.LatencyDuration)
+	}
+	var value string
+	if err := json.Unmarshal(input.Latency, &value); err != nil {
+		return err
+	}
+	return j.SetLatency(value)
+}
+
 func (j *JVMCommand) Validate() error {
-	if j.Pid == 0 {
-		return errors.New("pid can't be 0")
+	if err := j.CommonAttackConfig.Validate(); err != nil {
+		return err
+	}
+	if j.Pid <= 0 {
+		return errors.New("pid must be positive")
+	}
+	if j.Port < 1 || j.Port > 65535 {
+		return errors.New("port must be between 1 and 65535")
 	}
 
 	switch j.Action {
 	case JVMStressAction:
+		if j.CPUCount < 0 {
+			return errors.New("cpu-count cannot be negative")
+		}
+		if j.MemoryType != "" && j.MemoryType != "heap" && j.MemoryType != "stack" {
+			return errors.New("mem-type must be heap or stack")
+		}
 		if j.CPUCount == 0 && len(j.MemoryType) == 0 {
 			return errors.New("must set one of cpu-count and mem-type when action is 'stress'")
 		}
@@ -199,6 +252,12 @@ func (j *JVMCommand) Validate() error {
 		if len(j.Method) == 0 {
 			return errors.New("method not provided")
 		}
+		if j.Action == JVMLatencyAction && j.LatencyDuration <= 0 {
+			return errors.New("latency must be positive")
+		}
+		if j.Action == JVMExceptionAction && j.ThrowException == "" {
+			return errors.New("exception is required")
+		}
 	case JVMRuleFileAction:
 		if len(j.RuleFile) == 0 {
 			return errors.New("rule file not provided")
@@ -208,8 +267,11 @@ func (j *JVMCommand) Validate() error {
 			return errors.New("rule data not provide")
 		}
 	case JVMMySQLAction:
-		if len(j.MySQLConnectorVersion) == 0 {
-			return errors.New("MySQL connector version not provided")
+		if j.MySQLConnectorVersion != "5" && j.MySQLConnectorVersion != "8" {
+			return errors.New("MySQL connector version must be 5 or 8")
+		}
+		if j.LatencyDuration < 0 {
+			return errors.New("latency cannot be negative")
 		}
 		if len(j.ThrowException) == 0 && j.LatencyDuration == 0 {
 			return errors.New("must set one of exception or latency")
@@ -217,7 +279,7 @@ func (j *JVMCommand) Validate() error {
 	case "":
 		return errors.New("action not provided")
 	default:
-		return errors.Errorf("action %s not supported, action can be 'latency', 'exception', 'return', 'stress', 'gc', 'rule-file' of 'rule-data'", j.Action)
+		return errors.Errorf("action %s not supported", j.Action)
 	}
 
 	return nil

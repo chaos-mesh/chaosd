@@ -41,7 +41,7 @@ func TestRedisCacheLimitSelection(t *testing.T) {
 			request := NewRedisCommand()
 			request.Action = RedisCacheLimitAction
 			request.Addr = "127.0.0.1:6379"
-			request.Percent = "50%"
+			request.Percent = "125%"
 			request.CacheSize = size
 			err := request.Validate()
 			if size == "1mb" {
@@ -52,5 +52,53 @@ func TestRedisCacheLimitSelection(t *testing.T) {
 				t.Fatalf("percentage without an explicit size rejected: %v", err)
 			}
 		})
+	}
+}
+
+func TestRedisCacheLimit(t *testing.T) {
+	for _, tc := range []struct{ current, percent, want string }{
+		{"104857600", "125%", "131072000"},
+		{"10000", "0.29%", "29"},
+		{"1025", "50%", "512"},
+		{"9223372036854775807", "100%", "9223372036854775807"},
+	} {
+		cmd := RedisCommand{OriginCacheSize: tc.current, Percent: tc.percent}
+		if got, err := cmd.CacheLimit(); err != nil || got != tc.want {
+			t.Errorf("%s of %s = %s, want %s, err = %v", tc.percent, tc.current, got, tc.want, err)
+		}
+	}
+	cmd := RedisCommand{OriginCacheSize: "9223372036854775807", Percent: "125%"}
+	if _, err := cmd.CacheLimit(); err == nil {
+		t.Fatal("accepted an overflowing cache limit")
+	}
+}
+
+func TestRedisInputs(t *testing.T) {
+	for _, cmd := range []RedisCommand{
+		{Action: RedisCacheLimitAction},
+		{Action: RedisCacheLimitAction, Percent: "50"},
+		{Action: RedisCacheLimitAction, Percent: "1/2%"},
+		{Action: RedisCacheLimitAction, Percent: "NaN%"},
+		{Action: RedisCacheLimitAction, Percent: "+Inf%"},
+		{Action: RedisCacheLimitAction, Percent: "-1%"},
+		{Action: RedisCacheLimitAction, Percent: "0%"},
+		{Action: RedisCachePenetrationAction, RequestNum: -1},
+		{Action: RedisCacheExpirationAction, Expiration: "-1s"},
+		{Action: RedisCacheExpirationAction, Expiration: "10"},
+	} {
+		cmd.Addr = "localhost:6379"
+		if err := cmd.Validate(); err == nil {
+			t.Errorf("accepted invalid input: %+v", cmd)
+		}
+	}
+	for _, cmd := range []RedisCommand{
+		{Action: RedisCacheLimitAction, CacheSize: "0"},
+		{Action: RedisCacheExpirationAction, Expiration: "0"},
+		{Action: RedisCachePenetrationAction, RequestNum: 1},
+	} {
+		cmd.Addr = "localhost:6379"
+		if err := cmd.Validate(); err != nil {
+			t.Errorf("%+v: %v", cmd, err)
+		}
 	}
 }

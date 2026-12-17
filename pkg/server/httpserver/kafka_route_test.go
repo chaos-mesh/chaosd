@@ -67,8 +67,12 @@ func TestKafkaAttackRoute(t *testing.T) {
 		`{"topic":"orders","action":"unsupported"}`,
 		`{"topic":"orders","action":"flood","host":"broker","port":9092,"messageSize":128}`,
 		`{"topic":"orders","action":"fill"}`,
-		fmt.Sprintf(`{"topic":"orders","action":"io","configFile":%q}`, config),
-		`{"topic":"orders","action":"flood","username":"worker"}`,
+		fmt.Sprintf(`{"topic":"orders","action":"io","host":"broker","port":9092,"configFile":%q}`, config),
+		fmt.Sprintf(`{"topic":"orders","action":"io","port":9092,"configFile":%q,"nonReadable":true}`, config),
+		fmt.Sprintf(`{"topic":"orders","action":"io","host":"broker","configFile":%q,"nonWritable":true}`, config),
+		`{"topic":"orders","action":"fill","host":"broker","port":9092,"messageSize":128,"maxBytes":4096,"reloadCommand":"reload"}`,
+		`{"topic":"orders","action":"flood","host":"broker","port":9092,"threads":1}`,
+		`{"topic":"orders","action":"flood","host":"broker","port":9092,"threads":1,"messageSize":128,"username":"worker"}`,
 	} {
 		requestAttack(t, router, http.MethodPost, "/api/attack/kafka", body, http.StatusBadRequest)
 	}

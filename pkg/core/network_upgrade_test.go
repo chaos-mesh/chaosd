@@ -73,6 +73,20 @@ func TestNetworkMergedDurationValues(t *testing.T) {
 	}
 }
 
+func TestLegacyBandwidthRuleOverflow(t *testing.T) {
+	rules := TCRuleList{{
+		Type: pb.Tc_BANDWIDTH.String(),
+		TC:   `{"bandwidth":{"rate":"18014398509481985kbps","limit":10000,"buffer":1000}}`,
+	}}
+	tcs, err := rules.ToTCs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tcs) != 1 || tcs[0].GetTbf().GetRate() != "1024" {
+		t.Fatalf("expected the original wrapped rate of 1024 bytes per second, got %v", tcs)
+	}
+}
+
 func TestBandwidthRateStringPreservesNumericValue(t *testing.T) {
 	for _, tc := range []struct{ rate, want string }{
 		{"7bps", "7"}, {"2kbps", "2048"}, {"3mbps", "3145728"},

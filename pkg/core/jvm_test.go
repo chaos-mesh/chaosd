@@ -26,9 +26,18 @@ func TestJVMCommand(t *testing.T) {
 		cmd    *JVMCommand
 		errMsg string
 	}{
+		{&JVMCommand{Pid: 1, Action: JVMStressAction, CPUCount: -1, MemoryType: "heap"}, "cpu-count"},
+		{&JVMCommand{Pid: 1, Action: JVMStressAction, MemoryType: "invalid"}, "mem-type"},
+		{&JVMCommand{Pid: 1, Action: JVMStressAction, MemoryType: "stack"}, ""},
+		{&JVMCommand{Pid: 1, Action: JVMLatencyAction, Class: "C", Method: "m", LatencyDuration: -1}, "latency"},
+		{&JVMCommand{Pid: 1, Action: JVMReturnAction, Class: "C", Method: "m"}, ""},
+		{&JVMCommand{Pid: 1, Action: JVMReturnAction, Class: "C", Method: "m", ReturnValue: "0"}, ""},
+		{&JVMCommand{Pid: 1, Action: JVMMySQLAction, MySQLConnectorVersion: "7", ThrowException: "error"}, "connector"},
+		{&JVMCommand{Pid: 1, Action: JVMMySQLAction, MySQLConnectorVersion: "5", LatencyDuration: -1}, "latency"},
+		{&JVMCommand{Pid: 1, Action: JVMMySQLAction, MySQLConnectorVersion: "8", ThrowException: "error"}, ""},
 		{
 			&JVMCommand{},
-			"pid can't be 0",
+			"pid must be positive",
 		},
 		{
 			&JVMCommand{
@@ -65,7 +74,7 @@ func TestJVMCommand(t *testing.T) {
 				Class:  "test",
 				Method: "test",
 			},
-			"",
+			"exception is required",
 		},
 		{
 			&JVMCommand{
@@ -94,6 +103,7 @@ func TestJVMCommand(t *testing.T) {
 	}
 
 	for _, testCase := range testCases {
+		testCase.cmd.CompleteDefaults()
 		err := testCase.cmd.Validate()
 		if len(testCase.errMsg) == 0 {
 			g.Expect(err).ShouldNot(gomega.HaveOccurred())

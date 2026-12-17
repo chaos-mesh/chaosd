@@ -16,12 +16,92 @@ package chaosd
 import (
 	"context"
 	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/stretchr/testify/require"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
+
+func TestTimedNICDownSurvivesParentExit(t *testing.T) {
+	if dir := os.Getenv("CHAOSD_TEST_NIC_DIR"); dir != "" {
+		// Only the mock tools below are available to the attack.
+		t.Setenv("PATH", dir)
+		options := &core.NetworkCommand{Device: "mock0"}
+		options.Action = core.NetworkNICDownAction
+		options.Duration = "500ms"
+		require.NoError(t, NetworkAttack.Attack(options, Environment{Chaos: &Server{}}))
+		return
+	}
+
+	t.Run("parent killed", func(t *testing.T) {
+		testTimedNICDown(t, syscall.SIGKILL)
+	})
+	t.Run("terminal interrupt", func(t *testing.T) {
+		testTimedNICDown(t, syscall.SIGINT)
+	})
+}
+
+func testTimedNICDown(t *testing.T, sig syscall.Signal) {
+	dir := t.TempDir()
+	require.NoError(t, os.Symlink("/bin/bash", filepath.Join(dir, "bash")))
+	for name, script := range map[string]string{
+		"awk":      `echo 192.0.2.1`,
+		"ifconfig": `if [ "$#" -gt 1 ]; then echo "$*" >> calls; fi`,
+		"sleep": `trap 'exit 130' INT
+echo "sleep $*" >> calls
+while [ -d "$CHAOSD_TEST_NIC_DIR" ] && [ ! -f resume ]; do /bin/sleep 0.02; done`,
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script+"\n"), 0700))
+	}
+
+	binary, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	parent := exec.CommandContext(ctx, binary, "-test.run=^TestTimedNICDownSurvivesParentExit$")
+	parent.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	parent.Dir = dir
+	parent.Env = append(os.Environ(), "CHAOSD_TEST_NIC_DIR="+dir)
+	require.NoError(t, parent.Start())
+	defer func() {
+		if parent.ProcessState == nil {
+			_ = parent.Process.Kill()
+			_ = parent.Wait()
+		}
+	}()
+
+	waitForCalls := func(want string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			got, _ := os.ReadFile(filepath.Join(dir, "calls"))
+			return string(got) == want
+		}, 5*time.Second, 10*time.Millisecond, "expected mock commands %q", want)
+	}
+	const waiting = "mock0 down\nsleep 0.5\n"
+	waitForCalls(waiting)
+	if sig == syscall.SIGINT {
+		// Ctrl+C targets the whole foreground group. Only signal our isolated helper group.
+		pgid, err := syscall.Getpgid(parent.Process.Pid)
+		require.NoError(t, err)
+		require.Greater(t, pgid, 1)
+		require.Equal(t, parent.Process.Pid, pgid)
+		require.NotEqual(t, syscall.Getpgrp(), pgid)
+		require.NoError(t, syscall.Kill(-pgid, sig))
+	} else {
+		require.NoError(t, parent.Process.Signal(sig))
+	}
+	require.Error(t, parent.Wait())
+	require.NoError(t, ctx.Err())
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "resume"), nil, 0600))
+	waitForCalls(waiting + "mock0 192.0.2.1 up\n")
+}
 
 type failingTCQueryStore struct {
 	core.TCRuleStore

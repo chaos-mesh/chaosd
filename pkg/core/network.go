@@ -16,6 +16,8 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -116,13 +118,13 @@ func (n *NetworkCommand) validNetworkDelay() error {
 		return errors.New("delay is required")
 	}
 
-	if _, err := time.ParseDuration(n.Latency); err != nil {
-		return errors.WithMessage(err, fmt.Sprintf("latency %s not valid", n.Latency))
+	if latency, err := time.ParseDuration(n.Latency); err != nil || latency < 0 {
+		return errors.New("latency must be a non-negative duration")
 	}
 
 	if len(n.Jitter) > 0 {
-		if _, err := time.ParseDuration(n.Jitter); err != nil {
-			return errors.WithMessage(err, fmt.Sprintf("jitter %s not valid", n.Jitter))
+		if jitter, err := time.ParseDuration(n.Jitter); err != nil || jitter < 0 {
+			return errors.New("jitter must be a non-negative duration")
 		}
 	}
 
@@ -146,8 +148,20 @@ func (n *NetworkCommand) validNetworkDelay() error {
 }
 
 func (n *NetworkCommand) validNetworkBandwidth() error {
-	if len(n.Rate) == 0 || n.Limit == 0 || n.Buffer == 0 {
-		return errors.Errorf("rate, limit and buffer both are required when action is bandwidth")
+	if strings.TrimSpace(n.Device) == "" {
+		return errors.New("device is required")
+	}
+	if n.BandwidthSpec == nil || n.Limit == 0 || n.Buffer == 0 {
+		return errors.New("bandwidth requires a positive limit and buffer")
+	}
+	if rate, err := convertUnitToBytes(n.Rate, true); err != nil || rate == 0 {
+		return errors.New("bandwidth rate must be positive with a bps, kbps, mbps, gbps or tbps suffix")
+	}
+	// Cobra binds these flags to preallocated zero values.
+	peak := n.Peakrate != nil && *n.Peakrate != 0
+	burst := n.Minburst != nil && *n.Minburst != 0
+	if peak != burst {
+		return errors.New("peakrate and minburst must be set together")
 	}
 
 	return nil
@@ -225,42 +239,98 @@ func (n *NetworkCommand) validNetworkOccupied() error {
 }
 
 func (n *NetworkCommand) validNetworkNICDown() error {
-	if len(n.Duration) == 0 {
-		return errors.New("duration is required")
-	}
-
 	if len(n.Device) == 0 {
 		return errors.New("device is required")
 	}
+	_, err := n.NICDownDuration()
+	return err
+}
 
-	return nil
+// NICDownDuration prepares the sleep argument before the interface is disabled.
+// Keep the original duration for scheduling and recovery.
+func (n *NetworkCommand) NICDownDuration() (string, error) {
+	d, err := time.ParseDuration(n.Duration)
+	if err == nil && (d > 0 || (d == 0 && n.Cron() == "")) {
+		return strconv.FormatFloat(d.Seconds(), 'f', -1, 64), nil
+	}
+	if n.Cron() == "" && (n.Duration == "-1" || validSleepDuration(n.Duration)) {
+		return n.Duration, nil
+	}
+	return "", errors.New("invalid network down duration, e.g. 500ms or 1m30s")
+}
+
+// GNU sleep also accepts bare seconds, days and multiple operands such as "1d 2h".
+var sleepOperand = regexp.MustCompile(`^([+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)[smhd]?$`)
+
+func validSleepDuration(value string) bool {
+	parts := strings.Fields(value)
+	for _, part := range parts {
+		match := sleepOperand.FindStringSubmatch(part)
+		if match == nil {
+			return false
+		}
+		if _, err := strconv.ParseFloat(match[1], 64); err != nil {
+			return false
+		}
+	}
+	return len(parts) > 0
+}
+
+var decimalNumber = regexp.MustCompile("^(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)$")
+
+// iperf 2 accepts a bitrate, a mean and deviation, or a packet rate.
+func validIperfRate(rate string) bool {
+	value, packets := strings.CutSuffix(rate, "pps")
+	mean, deviation, variable := strings.Cut(value, ",")
+	valid := func(s string) bool {
+		if len(s) > 0 && strings.ContainsRune("kmgKMG", rune(s[len(s)-1])) {
+			s = s[:len(s)-1]
+		}
+		n, err := strconv.ParseFloat(s, 64)
+		return err == nil && n > 0 && decimalNumber.MatchString(s)
+	}
+	return valid(mean) && (!variable || (!packets && valid(deviation)))
 }
 
 func (n *NetworkCommand) validNetworkFlood() error {
-	if len(n.IPAddress) == 0 {
-		return errors.New("IP is required")
+	if net.ParseIP(n.IPAddress) == nil {
+		return errors.New("flood requires a single IP address")
 	}
-
-	if !utils.CheckIPs(n.IPAddress) {
-		return errors.Errorf("ip addressed %s not valid", n.IPAddress)
+	if port, err := strconv.ParseUint(n.Port, 10, 16); err != nil || port == 0 {
+		return errors.New("port must be between 1 and 65535")
 	}
-
-	if len(n.Port) == 0 {
-		return errors.New("port is required")
+	if n.Parallel <= 0 {
+		return errors.New("parallel must be positive")
 	}
-
-	if len(n.Rate) == 0 {
-		return errors.New("rate is required")
+	if n.BandwidthSpec == nil || !validIperfRate(n.Rate) {
+		return errors.New("invalid iperf rate, e.g. 10M or 100pps")
 	}
+	_, err := n.IperfDuration()
+	return err
+}
 
-	if len(n.Duration) == 0 {
-		return errors.New("duration is required")
+// IperfDuration returns seconds for iperf without changing the scheduler's duration.
+func (n *NetworkCommand) IperfDuration() (string, error) {
+	// iperf 2 truncates positive durations to whole centiseconds.
+	const minDuration = 10 * time.Millisecond
+	if n.Cron() == "" && decimalNumber.MatchString(n.Duration) {
+		// Only an explicit numeric zero requests an unlimited run.
+		seconds, err := strconv.ParseFloat(n.Duration, 64)
+		if err == nil && (seconds >= minDuration.Seconds() || strings.Trim(n.Duration, "0.") == "") {
+			return n.Duration, nil
+		}
 	}
-
-	return nil
+	d, err := time.ParseDuration(n.Duration)
+	if err != nil || d < minDuration {
+		return "", errors.New("flood duration must be at least 10ms (immediate floods also accept 0 for unlimited)")
+	}
+	return strconv.FormatFloat(d.Seconds(), 'f', -1, 64), nil
 }
 
 func (n *NetworkCommand) CompleteDefaults() {
+	if n.Action != NetworkFloodAction {
+		n.Parallel = 0
+	}
 	switch n.Action {
 	case NetworkDelayAction:
 		n.setDefaultForNetworkDelay()
@@ -609,6 +679,8 @@ func (n *NetworkCommand) NeedAdditionalChains() bool {
 func NewNetworkCommand() *NetworkCommand {
 	return &NetworkCommand{
 		Kind: NetworkAttack,
+		// Set before JSON binding so an explicit zero can be rejected.
+		Parallel: 1,
 		BandwidthSpec: &BandwidthSpec{
 			Peakrate: new(uint64),
 			Minburst: new(uint32),

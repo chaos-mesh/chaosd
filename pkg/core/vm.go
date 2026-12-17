@@ -15,6 +15,8 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 )
 
 const (
@@ -33,7 +35,12 @@ func NewVMOption() *VMOption {
 	}
 }
 
-func (opt *VMOption) CompleteDefaults() {}
+func (opt *VMOption) Validate() error {
+	if strings.TrimSpace(opt.VMName) == "" {
+		return errors.New("vm-name is required")
+	}
+	return opt.CommonAttackConfig.Validate()
+}
 
 func (opt VMOption) RecoverData() string {
 	data, _ := json.Marshal(opt)

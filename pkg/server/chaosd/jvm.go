@@ -164,7 +164,7 @@ func generateRuleData(attack *core.JVMCommand) (string, error) {
 	var mysqlException string
 	switch attack.Action {
 	case core.JVMLatencyAction:
-		bytemanTemplateSpec.Do = fmt.Sprintf("Thread.sleep(%d)", attack.LatencyDuration)
+		bytemanTemplateSpec.Do = fmt.Sprintf("Thread.sleep(%dL)", attack.LatencyDuration)
 	case core.JVMExceptionAction:
 		bytemanTemplateSpec.Do = fmt.Sprintf("throw new %s", attack.ThrowException)
 	case core.JVMReturnAction:
@@ -213,7 +213,7 @@ func generateRuleData(attack *core.JVMCommand) (string, error) {
 			exception := fmt.Sprintf(mysqlException, attack.ThrowException)
 			bytemanTemplateSpec.Do = fmt.Sprintf("throw new %s", exception)
 		} else if attack.LatencyDuration > 0 {
-			bytemanTemplateSpec.Do = fmt.Sprintf("Thread.sleep(%d)", attack.LatencyDuration)
+			bytemanTemplateSpec.Do = fmt.Sprintf("Thread.sleep(%dL)", attack.LatencyDuration)
 		}
 	}
 

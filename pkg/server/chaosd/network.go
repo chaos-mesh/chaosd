@@ -83,22 +83,26 @@ func (networkAttack) Attack(options core.AttackConfig, env Environment) (err err
 		}
 
 	case core.NetworkNICDownAction:
+		duration, err := attack.NICDownDuration()
+		if err != nil {
+			return err
+		}
 		if err := env.Chaos.getNICIP(attack); err != nil {
 			return perrors.WithStack(err)
 		}
 
-		NICDownCommand := fmt.Sprintf("ifconfig %s down", attack.Device)
-
-		cmd := exec.Command("bash", "-c", NICDownCommand)
-		_, err := cmd.CombinedOutput()
-		if err != nil {
-			return perrors.WithStack(err)
+		if duration == "-1" {
+			return perrors.WithStack(exec.Command("ifconfig", attack.Device, "down").Run())
 		}
 
-		if attack.Duration != "-1" {
-			err := env.Chaos.recoverNICDownScheduled(attack)
-			return perrors.WithStack(err)
-		}
+		// Run the timed operation in a separate session so Ctrl+C in Chaosd's
+		// foreground process group cannot interrupt the wait or restoration.
+		const script = `ifconfig "$1" down && sleep "${@:3}" && ifconfig "$1" "$2" up`
+		args := []string{"-c", script, "network-down", attack.Device, attack.IPAddress}
+		args = append(args, strings.Fields(duration)...)
+		cmd := exec.Command("bash", args...)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		return perrors.WithStack(cmd.Run())
 	case core.NetworkFloodAction:
 		return env.Chaos.applyFlood(attack)
 	}
@@ -345,7 +349,11 @@ func (s *Server) applyEtcHosts(attack *core.NetworkCommand, uid string, env Envi
 }
 
 func (s *Server) applyFlood(attack *core.NetworkCommand) error {
-	cmd := bpm.DefaultProcessBuilder("bash", "-c", fmt.Sprintf("iperf -u -c %s -t %s -p %s -P %d -b %s", attack.IPAddress, attack.Duration, attack.Port, attack.Parallel, attack.Rate)).
+	seconds, err := attack.IperfDuration()
+	if err != nil {
+		return err
+	}
+	cmd := bpm.DefaultProcessBuilder("bash", "-c", fmt.Sprintf("iperf -u -c %s -t %s -p %s -P %d -b %s", attack.IPAddress, seconds, attack.Port, attack.Parallel, attack.Rate)).
 		Build(context.Background())
 
 	// Build will set SysProcAttr.Pdeathsig = syscall.SIGTERM, and so iperf will exit while chaosd exit
@@ -587,17 +595,6 @@ func (s *Server) recoverNICDown(attack *core.NetworkCommand) error {
 		return perrors.WithStack(err)
 	}
 
-	return nil
-}
-
-func (s *Server) recoverNICDownScheduled(attack *core.NetworkCommand) error {
-	NICUpCommand := fmt.Sprintf("sleep %s && ifconfig %s %s up", attack.Duration, attack.Device, attack.IPAddress)
-
-	recoverCmd := exec.Command("bash", "-c", NICUpCommand)
-	_, err := recoverCmd.CombinedOutput()
-	if err != nil {
-		return perrors.WithStack(err)
-	}
 	return nil
 }
 

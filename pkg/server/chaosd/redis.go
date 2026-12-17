@@ -15,10 +15,7 @@ package chaosd
 
 import (
 	"context"
-	"fmt"
-	"math"
 	"os/exec"
-	"strconv"
 	"time"
 
 	"github.com/pingcap/errors"
@@ -80,21 +77,10 @@ func (redisAttack) Attack(options core.AttackConfig, env Environment) error {
 		}
 		attack.OriginCacheSize = maxmemory["maxmemory"]
 
-		var cacheSize string
-		if attack.Percent != "" {
-			percentage, err := strconv.ParseFloat(attack.Percent[0:len(attack.Percent)-1], 64)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-			originCacheSize, err := strconv.ParseFloat(attack.OriginCacheSize, 64)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-			cacheSize = fmt.Sprint(int(math.Floor(originCacheSize / 100.0 * percentage)))
-		} else {
-			cacheSize = attack.CacheSize
+		cacheSize, err := attack.CacheLimit()
+		if err != nil {
+			return errors.WithStack(err)
 		}
-
 		result, err := cli.ConfigSet(context.Background(), "maxmemory", cacheSize).Result()
 		if err != nil {
 			return errors.WithStack(err)
@@ -139,6 +125,12 @@ func (redisAttack) Recover(exp core.Experiment, env Environment) error {
 }
 
 func (s *Server) shutdownSentinelServer(attack *core.RedisCommand, cli *redis.Client) error {
+	// A scheduled run can start long after its configuration was validated.
+	if attack.Cron() != "" {
+		if err := attack.Validate(); err != nil {
+			return err
+		}
+	}
 	if attack.FlushConfig {
 		// Because redis.Client doesn't have the func `FlushConfig()`, a redis.SentinelClient has to be created
 		sentinelCli := redis.NewSentinelClient(&redis.Options{
@@ -217,16 +209,23 @@ func (s *Server) expireKeys(attack *core.RedisCommand, cli *redis.Client) error 
 }
 
 func ExpireFunc(cli *redis.Client, key string, expiration time.Duration, option string) *redis.BoolCmd {
-	switch option {
-	case OPTIONNX:
-		return cli.ExpireNX(context.Background(), key, expiration)
-	case OPTIONXX:
-		return cli.ExpireXX(context.Background(), key, expiration)
-	case OPTIONGT:
-		return cli.ExpireGT(context.Background(), key, expiration)
-	case OPTIONLT:
-		return cli.ExpireLT(context.Background(), key, expiration)
-	default:
-		return cli.Expire(context.Background(), key, expiration)
+	// go-redis only exposes conditions on EXPIRE, which truncates to whole
+	// seconds. Build PEXPIRE with the same conditions for fractional seconds.
+	name, ttl := "expire", int64(expiration/time.Second)
+	if expiration%time.Second != 0 {
+		name, ttl = "pexpire", expiration.Milliseconds()
+		// Round up after division so even 1ns stays positive without overflowing.
+		if expiration%time.Millisecond > 0 {
+			ttl++
+		}
 	}
+	args := []any{name, key, ttl}
+	switch option {
+	case OPTIONNX, OPTIONXX, OPTIONGT, OPTIONLT:
+		args = append(args, option)
+	}
+	ctx := context.Background()
+	cmd := redis.NewBoolCmd(ctx, args...)
+	_ = cli.Process(ctx, cmd) // Process records any error on cmd for Result.
+	return cmd
 }

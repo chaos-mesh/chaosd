@@ -25,11 +25,16 @@ func TestParseUnit(t *testing.T) {
 		want    uint64
 		wantErr bool
 	}{
+		{"negative", "-1MiB", 0, true},
+		{"overflow", "8EiB", 0, true},
+		{"bare overflow", "17592186044416", 0, true},
+		{"binary", "1MiB1KiB", 1<<20 + 1<<10, false},
+		{"decimal", "1MB", 1000000, false},
+		{"bytes", "1c", 1, false},
 		{
 			name:    "0",
 			args:    "0",
-			want:    0,
-			wantErr: false,
+			wantErr: true,
 		},
 		{
 			name:    "1",

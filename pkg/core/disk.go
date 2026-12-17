@@ -16,6 +16,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -44,7 +45,10 @@ type DiskAttackConfig struct {
 }
 
 func (d *DiskAttackConfig) Validate() error {
-	if len(d.Duration) > 0 {
+	if d.Duration != "" {
+		if d.Action == DiskReadPayloadAction || d.Action == DiskWritePayloadAction {
+			return d.validatePositiveDuration()
+		}
 		if _, err := d.ScheduleDuration(); err != nil {
 			return errors.New("provide a valid duration for the attack")
 		}
@@ -111,6 +115,9 @@ func (opt *DiskOption) PreProcess() (*DiskAttackConfig, error) {
 		return nil, err
 	}
 
+	if opt.PayloadProcessNum == 0 && (opt.Action != DiskFillAction || !opt.FillByFallocate) {
+		return nil, errors.New("payload process count must be positive")
+	}
 	path, err := initPath(opt)
 	if err != nil {
 		return nil, err
@@ -121,7 +128,7 @@ func (opt *DiskOption) PreProcess() (*DiskAttackConfig, error) {
 		return nil, err
 	}
 
-	if opt.Action == DiskFillAction && opt.FillByFallocate && byteSize != 0 {
+	if opt.Action == DiskFillAction && opt.FillByFallocate {
 		return &DiskAttackConfig{
 			CommonAttackConfig: opt.CommonAttackConfig,
 			DdOptions:          nil,
@@ -147,6 +154,9 @@ func (opt *DiskOption) PreProcess() (*DiskAttackConfig, error) {
 }
 
 func initDdOptions(opt *DiskOption, path string, byteSize uint64) ([]DdOption, error) {
+	if byteSize < uint64(opt.PayloadProcessNum) {
+		return nil, errors.New("disk size must provide at least one byte per process")
+	}
 	ddBlocks, err := utils.SplitBytesByProcessNum(byteSize, opt.PayloadProcessNum)
 	if err != nil {
 		log.Error("fail to split disk size", zap.Error(err))
@@ -267,29 +277,25 @@ func initPath(opt *DiskOption) (string, error) {
 
 func initSize(opt *DiskOption) (uint64, error) {
 	if opt.Size != "" {
-		byteSize, err := utils.ParseUnit(opt.Size)
-		if err != nil {
-			log.Error(fmt.Sprintf("fail to get parse size per units , %s", opt.Size), zap.Error(err))
-			return 0, err
-		}
-		return byteSize, nil
-	} else if opt.Percent != "" {
-		opt.Percent = strings.Trim(opt.Percent, " %")
-		percent, err := strconv.ParseUint(opt.Percent, 10, 0)
-		if err != nil {
-			log.Error(fmt.Sprintf("unexcepted err when parsing disk percent '%s'", opt.Percent), zap.Error(err))
-			return 0, err
-		}
-		dir := filepath.Dir(opt.Path)
-		totalSize, err := utils.GetDiskTotalSize(dir)
-		if err != nil {
-			log.Error("fail to get disk total size", zap.Error(err))
-			return 0, err
-		}
-		return totalSize * percent / 100, nil
+		return utils.ParseUnit(opt.Size)
 	}
-	if opt.Action == DiskFillAction {
-		return 0, fmt.Errorf("one of percent and size must not be empty, DiskOption : %v", opt)
+	if opt.Percent == "" {
+		return 0, errors.New("disk size or percentage is required")
 	}
-	return 0, fmt.Errorf("size must not be empty, DiskOption : %v", opt)
+	// Disk percentages historically accept both "50" and "50%".
+	value := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(opt.Percent), "%"))
+	percent, err := strconv.ParseUint(value, 10, 8)
+	if err != nil || percent == 0 || percent > 100 {
+		return 0, errors.New("disk percentage must be an integer between 1 and 100")
+	}
+	totalSize, err := utils.GetDiskTotalSize(filepath.Dir(opt.Path))
+	if err != nil {
+		return 0, err
+	}
+	// Divide first to avoid overflowing the intermediate product.
+	size := totalSize/100*percent + totalSize%100*percent/100
+	if size == 0 || size > math.MaxInt64 {
+		return 0, errors.New("disk size must be positive and fit in int64")
+	}
+	return size, nil
 }

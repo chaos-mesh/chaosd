@@ -19,33 +19,25 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaosd/cmd/server"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 func NewRedisAttackCommand(uid *string) *cobra.Command {
-	options := core.NewRedisCommand()
-	dep := fx.Options(
-		server.Module,
-		fx.Provide(func() *core.RedisCommand {
-			options.UID = *uid
-			return options
-		}),
-	)
-
 	cmd := &cobra.Command{
 		Use:   "redis <subcommand>",
 		Short: "Inject faults into Redis",
 	}
 
-	cmd.AddCommand(
-		NewRedisSentinelRestartCommand(dep, options),
-		NewRedisSentinelStopCommand(dep, options),
-		NewRedisCachePenetrationCommand(dep, options),
-		NewRedisCacheLimitCommand(dep, options),
-		NewRedisCacheExpirationCommand(dep, options),
+	addAttackSubcommands(cmd, core.NewRedisCommand, func(options *core.RedisCommand) {
+		options.UID = *uid
+	},
+		NewRedisSentinelRestartCommand,
+		NewRedisSentinelStopCommand,
+		NewRedisCachePenetrationCommand,
+		NewRedisCacheLimitCommand,
+		NewRedisCacheExpirationCommand,
 	)
 
 	return cmd
@@ -120,7 +112,7 @@ func NewRedisCacheLimitCommand(dep fx.Option, options *core.RedisCommand) *cobra
 	cmd.Flags().StringVarP(&options.Addr, "addr", "a", "", "Redis server address in host:port format")
 	cmd.Flags().StringVarP(&options.Password, "password", "p", "", "Redis server password")
 	cmd.Flags().StringVarP(&options.CacheSize, "size", "s", "0", "Redis maxmemory value, such as 1048576 or 1mb (0 removes the limit)")
-	cmd.Flags().StringVarP(&options.Percent, "percent", "", "", "Percentage of the current maxmemory limit, such as 50%")
+	cmd.Flags().StringVarP(&options.Percent, "percent", "", "", "Percentage of the current maxmemory limit, such as 50% or 125%")
 
 	return cmd
 }

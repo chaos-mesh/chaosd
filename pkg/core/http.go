@@ -88,6 +88,12 @@ func NewHTTPAttackOption() *HTTPAttackOption {
 }
 
 func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
+	// Requests finish after count GETs and need no recovery timer.
+	if o.Action != HTTPRequestAction || o.Duration != "" {
+		if err := o.Validate(); err != nil {
+			return nil, err
+		}
+	}
 	var c tproxyconfig.Config
 	zapLogger, err := zap.NewDevelopment()
 	if err != nil {
@@ -127,10 +133,6 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 		rule.Actions.Abort = &abort
 		if o.Action == HTTPDelayAction {
 			rule.Actions.Abort = nil
-			_, err := time.ParseDuration(o.Delay)
-			if err != nil {
-				return nil, errors.Wrapf(err, "HTTP Delay")
-			}
 			rule.Actions.Delay = &o.Delay
 		}
 		ports := make([]uint32, len(o.ProxyPorts))
@@ -159,11 +161,35 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 		if o.URL == "" {
 			return nil, errors.New("URL is required")
 		}
+		if o.Count <= 0 {
+			return nil, errors.New("request count must be positive")
+		}
 	default:
 		return nil, errors.Errorf("unsupported action: %s", o.Action)
 	}
 	if len(c.ProxyPorts) == 0 && o.Action != HTTPRequestAction {
 		return nil, errors.New("proxy_ports is not an option, you must offer it")
+	}
+
+	// tproxy accepts integer units, but not Go's fractional or µs notation.
+	for i := range c.Rules {
+		actions := &c.Rules[i].Actions
+		if actions.Delay == nil {
+			continue
+		}
+		delay, err := time.ParseDuration(*actions.Delay)
+		if err != nil && o.Action == HTTPConfigAction {
+			// Native proxy files can also use units outside Go's grammar.
+			continue
+		}
+		if err != nil || delay < 0 {
+			return nil, errors.New("HTTP delay must be a non-negative duration")
+		}
+		value := strconv.FormatInt(delay.Nanoseconds(), 10) + "ns"
+		if delay%time.Millisecond == 0 {
+			value = strconv.FormatInt(delay.Milliseconds(), 10) + "ms"
+		}
+		actions.Delay = &value
 	}
 
 	return &HTTPAttackConfig{

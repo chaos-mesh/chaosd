@@ -21,8 +21,10 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/dustin/go-humanize"
@@ -151,7 +153,37 @@ func getPartitions(attack *core.KafkaCommand) (partitions []int, err error) {
 	return partitions, nil
 }
 
+func prepareKafkaFillConfig(attack *core.KafkaCommand) error {
+	// Directory write access alone does not grant permission to preserve
+	// a different file owner or group. Check before producing messages.
+	target, err := resolveKafkaConfig(attack.ConfigFile)
+	if err != nil {
+		return err
+	}
+	if p := target.permissions; int(p.UID) != os.Geteuid() || int(p.GID) != os.Getegid() {
+		probe, err := target.stage(nil)
+		if err != nil {
+			return perr.Wrap(err, "cannot preserve Kafka config permissions")
+		}
+		if err := os.Remove(probe); err != nil {
+			return err
+		}
+	}
+	// Use the checked path even if the supplied symlink moves during the fill.
+	attack.ConfigFile = target.name
+	return nil
+}
+
 func attackKafkaFill(ctx context.Context, attack *core.KafkaCommand) (err error) {
+	// A scheduled run can start long after its configuration was validated.
+	if attack.Cron() != "" {
+		if err := attack.Validate(); err != nil {
+			return err
+		}
+	}
+	if err := prepareKafkaFillConfig(attack); err != nil {
+		return err
+	}
 	// TODO: make it configurable
 	const messagePerRequest = 128
 	msg := make([]byte, attack.MessageSize)
@@ -219,56 +251,146 @@ func attackKafkaFill(ctx context.Context, attack *core.KafkaCommand) (err error)
 		return err
 	}
 
-	attack.OriginConfig, err = setRetentionBytes(attack, attack.MaxBytes)
-	return err
+	return setRetentionBytes(attack)
 }
 
 func recoverKafkaFill(attack *core.KafkaCommand) error {
-	newConfigFile := attack.ConfigFile + ".new"
-	if err := os.WriteFile(newConfigFile, []byte(attack.OriginConfig), 0644); err != nil {
-		return perr.Wrapf(err, "write config file %s", newConfigFile)
+	if err := restoreKafkaConfig(attack); err != nil {
+		return perr.Wrap(err, "restore Kafka config")
 	}
-	err := os.Rename(newConfigFile, attack.ConfigFile)
+	return reloadKafka(attack.ReloadCommand)
+}
+
+func restoreKafkaConfig(attack *core.KafkaCommand) error {
+	// Fill saves the resolved absolute path. Check the parent separately so
+	// a redirected directory is also rejected when the file is missing.
+	if attack.OriginConfigPermissions != nil {
+		dir := filepath.Dir(attack.ConfigFile)
+		resolved, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			return err
+		}
+		if resolved != dir {
+			return fmt.Errorf("saved Kafka config directory %q now points to %q", dir, resolved)
+		}
+	}
+
+	target, err := kafkaConfigAt(attack.ConfigFile)
 	if err != nil {
-		return perr.Wrapf(err, "rename config file %s to %s", newConfigFile, attack.ConfigFile)
+		if !os.IsNotExist(err) {
+			return err
+		}
+		target.name = attack.ConfigFile
 	}
-	rcmd := exec.Command("bash", "-c", attack.ReloadCommand)
-	if err := rcmd.Start(); err != nil {
-		return perr.Wrapf(err, "reload command %s", attack.ReloadCommand)
+	// Legacy records retain the current permissions or, if deleted, CreateTemp's private mode.
+	if attack.OriginConfigPermissions != nil {
+		target.permissions = attack.OriginConfigPermissions
 	}
-	if err := rcmd.Wait(); err != nil {
-		return perr.Wrapf(err, "wait reload command %s", attack.ReloadCommand)
+	return target.replace([]byte(attack.OriginConfig))
+}
+
+func setRetentionBytes(attack *core.KafkaCommand) error {
+	target, err := resolveKafkaConfig(attack.ConfigFile)
+	if err != nil {
+		return err
+	}
+	if target.name != attack.ConfigFile {
+		return fmt.Errorf("checked Kafka config %q now points to %q", attack.ConfigFile, target.name)
+	}
+	config, err := os.ReadFile(target.name)
+	if err != nil {
+		return perr.Wrap(err, "read config")
+	}
+	p, err := properties.Load(config, properties.UTF8)
+	if err != nil {
+		return perr.Wrapf(err, "load config file %s", target.name)
+	}
+	p.Set("log.retention.bytes", fmt.Sprintf("%d", attack.MaxBytes))
+	if err := target.replace([]byte(p.String())); err != nil {
+		return perr.Wrap(err, "write Kafka config")
+	}
+
+	attack.OriginConfig = string(config)
+	attack.OriginConfigPermissions = target.permissions
+	if err := reloadKafka(attack.ReloadCommand); err != nil {
+		// Failed experiments cannot be recovered through RecoverAttack.
+		if restoreErr := restoreKafkaConfig(attack); restoreErr != nil {
+			return fmt.Errorf("%w, restoring the Kafka config also failed: %w", err, restoreErr)
+		}
+		return err
+	}
+	return nil
+}
+
+func reloadKafka(command string) error {
+	return perr.Wrap(exec.Command("bash", "-c", command).Run(), "reload Kafka")
+}
+
+type kafkaConfigFile struct {
+	name        string
+	permissions *core.KafkaConfigPermissions
+}
+
+func resolveKafkaConfig(name string) (kafkaConfigFile, error) {
+	if !filepath.IsAbs(name) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return kafkaConfigFile{}, err
+		}
+		// Resolve links before cleaning any ".." components, including links in PWD.
+		name = wd + string(os.PathSeparator) + name
+	}
+	target, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return kafkaConfigFile{}, err
+	}
+	return kafkaConfigAt(target)
+}
+
+func kafkaConfigAt(target string) (kafkaConfigFile, error) {
+	info, err := os.Lstat(target)
+	if err != nil {
+		return kafkaConfigFile{}, err
+	}
+	if !info.Mode().IsRegular() {
+		return kafkaConfigFile{}, fmt.Errorf("expected a regular file for Kafka config %q", target)
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	return kafkaConfigFile{name: target, permissions: &core.KafkaConfigPermissions{
+		Mode: info.Mode().Perm(), UID: stat.Uid, GID: stat.Gid,
+	}}, nil
+}
+
+func (target kafkaConfigFile) replace(data []byte) error {
+	tmp, err := target.stage(data)
+	if err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, target.name); err != nil {
+		_ = os.Remove(tmp)
 	}
 	return err
 }
 
-func setRetentionBytes(attack *core.KafkaCommand, bytes uint64) (string, error) {
-	config, err := os.ReadFile(attack.ConfigFile)
+func (target kafkaConfigFile) stage(data []byte) (string, error) {
+	f, err := os.CreateTemp(filepath.Dir(target.name), ".chaosd-kafka-*")
 	if err != nil {
-		return "", perr.Wrap(err, "read config")
+		return "", err
 	}
-	p, err := properties.Load(config, properties.UTF8)
+	_, err = f.Write(data)
+	if p := target.permissions; err == nil && p != nil {
+		if err = f.Chown(int(p.UID), int(p.GID)); err == nil {
+			err = f.Chmod(p.Mode.Perm())
+		}
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
 	if err != nil {
-		return "", perr.Wrapf(err, "load config file %s", attack.ConfigFile)
+		_ = os.Remove(f.Name())
+		return "", err
 	}
-	p.Set("log.retention.bytes", fmt.Sprintf("%d", bytes))
-	newConfigFile := attack.ConfigFile + ".new"
-	if err = os.WriteFile(newConfigFile, []byte(p.String()), 0644); err != nil {
-		return "", perr.Wrapf(err, "write config file %s", newConfigFile)
-	}
-	err = os.Rename(newConfigFile, attack.ConfigFile)
-	if err != nil {
-		return "", perr.Wrapf(err, "rename config file %s to %s", newConfigFile, attack.ConfigFile)
-	}
-
-	rcmd := exec.Command("bash", "-c", attack.ReloadCommand)
-	if err := rcmd.Start(); err != nil {
-		return "", perr.Wrapf(err, "reload command %s", attack.ReloadCommand)
-	}
-	if err := rcmd.Wait(); err != nil {
-		return "", perr.Wrapf(err, "wait reload command %s", attack.ReloadCommand)
-	}
-	return string(config), nil
+	return f.Name(), nil
 }
 
 func attackKafkaFlood(ctx context.Context, attack *core.KafkaCommand) (err error) {

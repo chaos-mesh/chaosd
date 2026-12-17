@@ -19,39 +19,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
-	"github.com/gin-gonic/gin"
-	"gorm.io/driver/sqlite"
-	"gorm.io/gorm"
+	"github.com/stretchr/testify/require"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
-	"github.com/chaos-mesh/chaosd/pkg/scheduler"
-	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/server/utils"
-	"github.com/chaos-mesh/chaosd/pkg/store/dbstore"
-	"github.com/chaos-mesh/chaosd/pkg/store/experiment"
 )
 
 func TestHTTPAttackRoute(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "http.db")), &gorm.Config{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	sqlDB, err := db.DB()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { sqlDB.Close() })
-	store := experiment.NewStore(&dbstore.DB{DB: db})
-	chaos := chaosd.NewServer(nil, store, nil, nil, nil, nil, nil, scheduler.Scheduler{})
-	server := NewServer(nil, chaos, store)
-	router := gin.New()
-	router.Use(utils.MWHandleErrors())
-	server.handler(router)
+	router, store := newAttackRouter(t)
 	var requests int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		atomic.AddInt32(&requests, 1)
@@ -64,6 +43,10 @@ func TestHTTPAttackRoute(t *testing.T) {
 	}{
 		{"malformed", "{", http.StatusBadRequest},
 		{"invalid", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"invalid"}`, http.StatusBadRequest},
+		{"missing count", `{"action":"request","url":"http://localhost"}`, http.StatusBadRequest},
+		{"zero count", `{"action":"request","url":"http://localhost","count":0}`, http.StatusBadRequest},
+		{"negative count", `{"action":"request","url":"http://localhost","count":-1}`, http.StatusBadRequest},
+		{"zero scheduled duration", fmt.Sprintf(`{"action":"request","url":%q,"count":1,"schedule":"@every 1h","duration":"0s"}`, target.URL), http.StatusBadRequest},
 		{"request", fmt.Sprintf(`{"action":"request","url":%q,"count":1,"uid":"http-test"}`, target.URL), http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,5 +80,34 @@ func TestHTTPAttackRoute(t *testing.T) {
 	}
 	if exps[0].Kind != core.HTTPAttack || exps[0].Status != core.Success || exps[0].LaunchMode != core.ServerMode {
 		t.Fatalf("unexpected persisted experiment: %+v", exps[0])
+	}
+}
+
+func TestScheduledHTTPRequest(t *testing.T) {
+	for _, tc := range []struct{ uid, durationField, status string }{
+		{"scheduled-count", "", core.RunSuccess},
+		{"scheduled-timed", `,"duration":"1ms"`, core.RunRecovered},
+	} {
+		t.Run(tc.uid, func(t *testing.T) {
+			router, server := newAttackTestServer(t)
+			var gets atomic.Int32
+			target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					gets.Add(1)
+				}
+			}))
+			defer target.Close()
+			body := fmt.Sprintf(`{"uid":%q,"action":"request","url":%q,"count":2,"schedule":"@every 1h"%s}`, tc.uid, target.URL, tc.durationField)
+			requestAttack(t, router, http.MethodPost, "/api/attack/http", body, http.StatusOK)
+			require.Zero(t, gets.Load())
+			entries := server.chaos.Cron.Entries()
+			require.Len(t, entries, 1)
+			entries[0].Job.Run()
+			require.Equal(t, int32(2), gets.Load())
+			history, err := server.chaos.ExpRun.ListByExperimentUID(t.Context(), tc.uid)
+			require.NoError(t, err)
+			require.Len(t, history, 1)
+			require.Equal(t, tc.status, history[0].Status, history[0].Message)
+		})
 	}
 }

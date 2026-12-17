@@ -15,7 +15,11 @@ package core
 
 import (
 	"encoding/json"
+	"math"
+	"strings"
+	"unicode"
 
+	"github.com/dustin/go-humanize"
 	"github.com/pingcap/errors"
 )
 
@@ -43,13 +47,32 @@ func (s *StressCommand) Validate() error {
 	if len(s.Action) == 0 {
 		return errors.New("action not provided")
 	}
-	if s.Action == StressCPUAction {
+	switch s.Action {
+	case StressCPUAction:
 		if s.Load < 1 || s.Load > 100 {
 			return errors.New("CPU load must be between 1 and 100")
 		}
 		if s.Workers == 0 {
 			return errors.New("CPU workers must be nonzero")
 		}
+	case StressMemAction:
+		if s.Workers <= 0 {
+			return errors.New("memory workers must be positive")
+		}
+		if strings.IndexFunc(s.Size, unicode.IsSpace) >= 0 {
+			return errors.New("memory size must not contain whitespace, e.g. use 100MiB")
+		}
+		if strings.HasSuffix(s.Size, "%") {
+			_, err := ParsePercentage(s.Size)
+			return err
+		}
+		size, err := humanize.ParseBytes(s.Size)
+		perWorker := size / uint64(s.Workers)
+		if err != nil || perWorker == 0 || perWorker > math.MaxInt {
+			return errors.New("memory size must specify a positive byte count per worker, e.g. 100MiB or 25%")
+		}
+	default:
+		return errors.Errorf("unsupported stress action %s", s.Action)
 	}
 
 	return nil

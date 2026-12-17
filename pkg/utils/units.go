@@ -15,6 +15,7 @@ package utils
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 
 	"github.com/alecthomas/units"
@@ -27,25 +28,24 @@ var (
 	decimalUnitMap     = units.MakeUnitMap("B", "c", 1000)
 )
 
-// ParseUnit parse a digit with unit such as "K" , "KiB", "KB", "c", "MiB", "MB", "M".
-// If input string is a digit without unit ,
-// it will be regarded as a digit with unit M(1024*1024 bytes).
+// ParseUnit parses a positive disk size. Bare integers are MiB.
 func ParseUnit(s string) (uint64, error) {
 	if _, err := strconv.Atoi(s); err == nil {
 		s += "M"
 	}
-	if n, err := units.ParseUnit(s, shortBinaryUnitMap); err == nil {
+	for _, unitMap := range []map[string]float64{shortBinaryUnitMap, binaryUnitMap, decimalUnitMap} {
+		n, err := units.ParseUnit(s, unitMap)
+		if err != nil {
+			continue
+		}
+		// ParseUnit uses float64. At 2^63 the conversion can yield
+		// either MinInt64 or MaxInt64, depending on the architecture.
+		if n <= 0 || n == math.MaxInt64 {
+			return 0, fmt.Errorf("disk size must be positive and fit in int64")
+		}
 		return uint64(n), nil
 	}
-
-	if n, err := units.ParseUnit(s, binaryUnitMap); err == nil {
-		return uint64(n), nil
-	}
-
-	if n, err := units.ParseUnit(s, decimalUnitMap); err == nil {
-		return uint64(n), nil
-	}
-	return 0, fmt.Errorf("units: unknown unit %s", s)
+	return 0, fmt.Errorf("invalid disk size or unit %q", s)
 }
 
 // DdArgBlock is command arg for dd. BlockSize is bs.Count is count.
