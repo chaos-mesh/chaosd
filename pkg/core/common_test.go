@@ -90,9 +90,20 @@ func TestConfigFileAccess(t *testing.T) {
 
 		t.Run("read-only configuration directory", func(t *testing.T) {
 			dir := filepath.Dir(path)
+			require.NoError(t, os.Chmod(path, 0600))
 			t.Cleanup(func() { require.NoError(t, os.Chmod(dir, 0700)) })
 			require.NoError(t, os.Chmod(dir, 0500))
+			require.ErrorIs(t, sentinel.Validate(), os.ErrPermission)
+			restart := *sentinel
+			restart.Action = RedisSentinelRestartAction
+			restart.FlushConfig = true
+			require.ErrorIs(t, restart.Validate(), os.ErrPermission)
+
 			require.ErrorIs(t, kafka.Validate(), os.ErrPermission)
+			linked := *kafka
+			linked.ConfigFile = filepath.Join(t.TempDir(), "config")
+			require.NoError(t, os.Symlink(path, linked.ConfigFile))
+			require.ErrorIs(t, linked.Validate(), os.ErrPermission)
 			kafkaIO := &KafkaCommand{
 				Action: KafkaIOAction, Topic: "orders", Host: "broker", Port: 9092,
 				ConfigFile: path, NonReadable: true,

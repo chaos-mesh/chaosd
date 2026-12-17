@@ -62,8 +62,11 @@ func (r *RedisCommand) Validate() error {
 	}
 	switch r.Action {
 	case RedisSentinelRestartAction, RedisSentinelStopAction:
-		// Sentinel must be able to rewrite its configuration on restart.
-		return validateConfigFile(r.Conf, "conf", os.O_RDWR)
+		if err := validateConfigFile(r.Conf, "conf", os.O_RDWR); err != nil {
+			return err
+		}
+		// Sentinel rewrites the configured path, even after a restart without FLUSHCONFIG.
+		return validateConfigDirectory(r.Conf, "Sentinel")
 	case RedisCachePenetrationAction:
 		if r.RequestNum <= 0 {
 			return errors.New("request-num must be positive")

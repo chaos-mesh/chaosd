@@ -12,13 +12,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Memory stress requires a positive size, such as `100MiB` or `25%`. Disk sizes must be positive and fit in a signed 64-bit byte count.
 - Use Go durations such as `500ms` or `1m30s` for network `down` and `flood`, HTTP delays and JVM latency. Immediate `down` and `flood` still accept seconds and JVM latency still accepts integer milliseconds. Scheduled attacks require a positive duration, as do disk read and write payloads when a duration is supplied.
 - HTTP `request` requires a positive `count` in the API. The CLI still defaults to one request.
-- Kafka `io` requires a broker host and port. Kafka `fill` and `io` require a readable configuration file. Only `fill` needs write access to its directory. Redis Sentinel stop and restart require a readable and writable configuration file. File creation and deletion accept exactly one file or directory.
+- Kafka `io` requires a broker host and port. Kafka `fill` and `io` require a readable configuration file. Only `fill` needs write access to its directory. Redis Sentinel stop and restart require a readable and writable configuration file and permission to create files in its directory. File creation and deletion accept exactly one file or directory.
 
 ### Fixed
 
 - Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.
 - Default network `flood` to one parallel stream in the API. Timed floods require at least 10 ms. Immediate floods still allow `0` for an unlimited run. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.
 - Validate network downtime before disabling an interface and reject negative network and HTTP delays or jitter.
+- Kafka `fill` preserves configuration permissions, ownership and symlinks. If reloading fails, Chaosd restores the previous file contents.
+- Redis key expiration preserves fractional seconds to millisecond precision. Zero still expires keys immediately.
 - Reject malformed Redis percentages instead of dropping the last digit, and check JVM, file and VM parameters before starting an experiment.
 
 ## [1.6.0] - 2026-11-05

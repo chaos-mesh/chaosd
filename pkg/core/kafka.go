@@ -21,7 +21,6 @@ import (
 	"strings"
 
 	"github.com/pkg/errors"
-	"golang.org/x/sys/unix"
 )
 
 type KafkaAttackAction string
@@ -75,9 +74,17 @@ type KafkaCommand struct {
 	NonReadable bool `json:"nonReadable,omitempty"`
 	NonWritable bool `json:"nonWritable,omitempty"`
 
-	// recover data for io attack
-	OriginModeOfFiles map[string]uint32 `json:"originModeOfFiles,omitempty"`
-	OriginConfig      string            `json:"originConfig,omitempty"`
+	// Recovery data for io and fill.
+	OriginModeOfFiles       map[string]uint32       `json:"originModeOfFiles,omitempty"`
+	OriginConfig            string                  `json:"originConfig,omitempty"`
+	OriginConfigPermissions *KafkaConfigPermissions `json:"originConfigPermissions,omitempty" swaggerignore:"true"`
+}
+
+// KafkaConfigPermissions records the permissions of the file whose contents were saved.
+type KafkaConfigPermissions struct {
+	Mode os.FileMode `json:"mode"`
+	UID  uint32      `json:"uid"`
+	GID  uint32      `json:"gid"`
 }
 
 func (c *KafkaCommand) Validate() error {
@@ -109,11 +116,12 @@ func (c *KafkaCommand) Validate() error {
 		if err := validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY); err != nil {
 			return err
 		}
-		// Fill creates a sibling file and renames it over the original.
-		dir := filepath.Dir(c.ConfigFile)
-		if err := unix.Access(dir, unix.W_OK|unix.X_OK); err != nil {
-			return errors.Wrapf(err, "cannot write to Kafka configuration directory %q", dir)
+		// Fill replaces the target, leaving the symlink in place.
+		target, err := filepath.EvalSymlinks(c.ConfigFile)
+		if err != nil {
+			return errors.Wrap(err, "configFile")
 		}
+		return validateConfigDirectory(target, "Kafka")
 	case KafkaFloodAction:
 		if c.Threads == 0 || c.Threads > math.MaxInt {
 			return errors.New("threads must be a positive integer that fits in int")

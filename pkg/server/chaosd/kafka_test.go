@@ -16,14 +16,77 @@ package chaosd
 import (
 	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	perr "github.com/pkg/errors"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
+
+func TestKafkaFillConfig(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "server.properties")
+	link := filepath.Join(dir, "active")
+	const original = "# private\nlog.retention.bytes=12\n"
+	require.NoError(t, os.WriteFile(target, []byte(original), 0600))
+	require.NoError(t, os.Symlink(filepath.Base(target), link))
+	require.NoError(t, os.WriteFile(target+".new", []byte("pending"), 0644))
+
+	cmd := core.NewKafkaCommand()
+	cmd.Action, cmd.ConfigFile, cmd.ReloadCommand = core.KafkaFillAction, link, "true"
+	cmd.MaxBytes = 1024
+	require.NoError(t, setRetentionBytes(cmd))
+	checkFile := func(recovered bool) {
+		t.Helper()
+		info, err := os.Stat(target)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0600), info.Mode().Perm())
+		data, err := os.ReadFile(target)
+		require.NoError(t, err)
+		if recovered {
+			require.Equal(t, original, string(data))
+		} else {
+			require.Contains(t, string(data), "1024")
+		}
+	}
+	checkFile(false)
+	got, err := os.Readlink(link)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Base(target), got)
+
+	// Recovery must still target the file that was changed if the link moves.
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink("other", link))
+	// The replacement file may have different permissions before recovery.
+	require.NoError(t, os.Chmod(target, 0644))
+	require.NoError(t, KafkaAttack.Recover(core.Experiment{RecoverCommand: cmd.RecoverData()}, Environment{}))
+	checkFile(true)
+	pending, err := os.ReadFile(target + ".new")
+	require.NoError(t, err)
+	require.Equal(t, "pending", string(pending))
+	require.NoFileExists(t, filepath.Join(dir, "other"))
+}
+
+func TestKafkaFillReloadFailure(t *testing.T) {
+	cmd := core.NewKafkaCommand()
+	cmd.Action, cmd.ConfigFile = core.KafkaFillAction, filepath.Join(t.TempDir(), "server.properties")
+	const original = "log.retention.bytes=12\n"
+	require.NoError(t, os.WriteFile(cmd.ConfigFile, []byte(original), 0600))
+	require.NoError(t, os.Chmod(cmd.ConfigFile, 0640))
+	cmd.ReloadCommand, cmd.MaxBytes = "exit 17", 1024
+	require.ErrorContains(t, setRetentionBytes(cmd), "exit status 17")
+	info, err := os.Stat(cmd.ConfigFile)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0640), info.Mode().Perm())
+	data, readErr := os.ReadFile(cmd.ConfigFile)
+	require.NoError(t, readErr)
+	require.Equal(t, original, string(data))
+	require.Equal(t, original, cmd.OriginConfig)
+}
 
 type fakeFileInfo struct {
 	mode os.FileMode
