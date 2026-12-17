@@ -17,9 +17,11 @@ import (
 	"encoding/json"
 	"math"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/pkg/errors"
+	"golang.org/x/sys/unix"
 )
 
 type KafkaAttackAction string
@@ -104,7 +106,14 @@ func (c *KafkaCommand) Validate() error {
 		if strings.TrimSpace(c.ReloadCommand) == "" {
 			return errors.New("reloadCommand is required")
 		}
-		return validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY)
+		if err := validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY); err != nil {
+			return err
+		}
+		// Fill creates a sibling file and renames it over the original.
+		dir := filepath.Dir(c.ConfigFile)
+		if err := unix.Access(dir, unix.W_OK|unix.X_OK); err != nil {
+			return errors.Wrapf(err, "cannot write to Kafka configuration directory %q", dir)
+		}
 	case KafkaFloodAction:
 		if c.Threads == 0 || c.Threads > math.MaxInt {
 			return errors.New("threads must be a positive integer that fits in int")
