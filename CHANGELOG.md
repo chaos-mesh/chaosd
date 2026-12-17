@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - CPU stress now requires both `load` (1–100) and `workers` (nonzero) in the CLI and HTTP API. To retain the previous CLI defaults, pass `--load 10 --workers 1`.
 - Memory stress requires a positive size, such as `100MiB` or `25%`. Disk sizes must be positive and fit in a signed 64-bit byte count.
-- Use Go durations such as `500ms` or `1m30s` for network `down` and `flood`, HTTP delays and JVM latency. Immediate `down` and `flood` still accept seconds and JVM latency still accepts integer milliseconds. Scheduled attacks require a positive duration, as do disk read and write payloads when a duration is supplied.
+- Use Go durations such as `500ms` or `1m30s` for network `down` and `flood`, HTTP delays and JVM latency. Immediate `down` and `flood` still accept seconds and JVM latency still accepts integer milliseconds. Scheduled attacks require a positive duration except for HTTP `request`. Disk reads and writes require a positive duration when supplied.
 - HTTP `request` requires a positive `count` in the API. The CLI still defaults to one request.
 - Kafka `io` requires a broker host and port. Kafka `fill` and `io` require a readable configuration file. Only `fill` needs write access to its directory. Redis Sentinel stop and restart require a readable and writable configuration file and permission to create files in its directory. File creation and deletion accept exactly one file or directory.
 
@@ -21,7 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Validate network downtime before disabling an interface and reject negative network and HTTP delays or jitter. Pressing Ctrl+C during a timed `network down` no longer interrupts the scheduled restoration.
 - Kafka `fill` preserves configuration permissions, ownership and symlinks and rolls back the file if reloading fails. For new experiments, rollback and recovery stop if a symlink redirects the saved path.
 - Redis key expiration preserves fractional seconds to millisecond precision. Zero still expires keys immediately.
-- Reject malformed Redis percentages instead of dropping the last digit, and check JVM, file and VM parameters before starting an experiment.
+- Redis `cache-limit` now rejects percentages missing the `%` suffix and still accepts values above 100% to raise the current limit.
+- Check JVM, file and VM parameters before starting an experiment.
 
 ## [1.6.0] - 2026-11-05
 

@@ -112,7 +112,7 @@ func NewRedisCacheLimitCommand(dep fx.Option, options *core.RedisCommand) *cobra
 	cmd.Flags().StringVarP(&options.Addr, "addr", "a", "", "Redis server address in host:port format")
 	cmd.Flags().StringVarP(&options.Password, "password", "p", "", "Redis server password")
 	cmd.Flags().StringVarP(&options.CacheSize, "size", "s", "0", "Redis maxmemory value, such as 1048576 or 1mb (0 removes the limit)")
-	cmd.Flags().StringVarP(&options.Percent, "percent", "", "", "Percentage of the current maxmemory limit, such as 50%")
+	cmd.Flags().StringVarP(&options.Percent, "percent", "", "", "Percentage of the current maxmemory limit, such as 50% or 125%")
 
 	return cmd
 }

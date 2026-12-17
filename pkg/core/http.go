@@ -88,8 +88,11 @@ func NewHTTPAttackOption() *HTTPAttackOption {
 }
 
 func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
-	if err := o.Validate(); err != nil {
-		return nil, err
+	// Requests finish after count GETs and need no recovery timer.
+	if o.Action != HTTPRequestAction || o.Duration != "" {
+		if err := o.Validate(); err != nil {
+			return nil, err
+		}
 	}
 	var c tproxyconfig.Config
 	zapLogger, err := zap.NewDevelopment()

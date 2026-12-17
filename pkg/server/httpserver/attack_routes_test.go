@@ -39,6 +39,12 @@ import (
 
 func newAttackRouter(t *testing.T) (*gin.Engine, core.ExperimentStore) {
 	t.Helper()
+	router, server := newAttackTestServer(t)
+	return router, server.exp
+}
+
+func newAttackTestServer(t *testing.T) (*gin.Engine, *HttpServer) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "experiments.db")), &gorm.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -53,8 +59,9 @@ func newAttackRouter(t *testing.T) (*gin.Engine, core.ExperimentStore) {
 	chaos := chaosd.NewServer(nil, store, runs, nil, nil, nil, nil, scheduler.NewScheduler(runs, store))
 	router := gin.New()
 	router.Use(utils.MWHandleErrors())
-	NewServer(nil, chaos, store).handler(router)
-	return router, store
+	server := NewServer(nil, chaos, store)
+	server.handler(router)
+	return router, server
 }
 
 func requestAttack(t *testing.T, router *gin.Engine, method, path, body string, status int) *httptest.ResponseRecorder {
@@ -372,6 +379,7 @@ func TestAttackInputRoutes(t *testing.T) {
 	post("jvm", `{"action":"return","pid":42,"class":"Example","method":"sendEmail"}`)
 	post("vm", `{"vm-name":"test"}`)
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`)
+	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","percent":"125%"}`)
 }
 
 func TestScheduledFloodRoute(t *testing.T) {

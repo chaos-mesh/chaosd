@@ -15,10 +15,7 @@ package chaosd
 
 import (
 	"context"
-	"fmt"
-	"math"
 	"os/exec"
-	"strconv"
 	"time"
 
 	"github.com/pingcap/errors"
@@ -80,21 +77,10 @@ func (redisAttack) Attack(options core.AttackConfig, env Environment) error {
 		}
 		attack.OriginCacheSize = maxmemory["maxmemory"]
 
-		var cacheSize string
-		if attack.Percent != "" {
-			percentage, err := core.ParsePercentage(attack.Percent)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-			originCacheSize, err := strconv.ParseFloat(attack.OriginCacheSize, 64)
-			if err != nil {
-				return errors.WithStack(err)
-			}
-			cacheSize = fmt.Sprint(int(math.Floor(originCacheSize / 100.0 * percentage)))
-		} else {
-			cacheSize = attack.CacheSize
+		cacheSize, err := attack.CacheLimit()
+		if err != nil {
+			return errors.WithStack(err)
 		}
-
 		result, err := cli.ConfigSet(context.Background(), "maxmemory", cacheSize).Result()
 		if err != nil {
 			return errors.WithStack(err)

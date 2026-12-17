@@ -126,7 +126,8 @@ The plain HTTP port continues to expose health and version in both TLS modes.
 ## Specify durations
 
 Use Go durations such as `500ms`, `1.5s` or `1m30s` in the CLI and HTTP API.
-Include a positive `duration` for every request with a `schedule`.
+Scheduled attacks require a positive `duration` except for HTTP `request`.
+Scheduled HTTP requests finish after `count` GETs. An optional positive `duration` controls when the scheduler closes the run. It does not set a request timeout.
 For immediate disk reads and writes, supply a positive duration or omit it to let the I/O finish naturally.
 
 - Immediate network `down` and `flood` also accept bare seconds. For `down`, `-1` leaves the interface down. For `flood`, `0` runs indefinitely. Timed floods require at least 10 ms.

@@ -349,7 +349,7 @@ func (s *HttpServer) createClockAttack(c *gin.Context) {
 }
 
 // @Summary Create http attack.
-// @Description Create http attack.
+// @Description The request action sends count GETs. Scheduled requests may omit duration.
 // @Tags attack
 // @Produce json
 // @Param request body core.HTTPAttackOption true "Request body"
@@ -477,7 +477,7 @@ func (s *HttpServer) createVMAttack(c *gin.Context) {
 }
 
 // @Summary Create redis attack.
-// @Description Create redis attack.
+// @Description For cacheLimit, percent scales the current maxmemory limit. For example, 125% raises the limit by 25%.
 // @Tags attack
 // @Produce json
 // @Param request body core.RedisCommand true "Request body"

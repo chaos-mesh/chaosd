@@ -45,7 +45,7 @@ type AttackConfig interface {
 
 type SchedulerConfig struct {
 	Schedule string `json:"schedule"`
-	// Scheduled attacks require a positive Go duration, e.g. "1m30s".
+	// Positive Go duration for scheduled attacks, e.g. "1m30s". Optional for HTTP request.
 	Duration string `json:"duration"`
 }
 

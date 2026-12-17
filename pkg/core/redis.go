@@ -15,7 +15,9 @@ package core
 
 import (
 	"encoding/json"
+	"math/big"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -79,7 +81,7 @@ func (r *RedisCommand) Validate() error {
 			return errors.New("only one of cachesize and percent can be set")
 		}
 		if r.Percent != "" {
-			_, err := ParsePercentage(r.Percent)
+			_, err := r.cachePercentage()
 			return err
 		}
 	case RedisCacheExpirationAction:
@@ -93,6 +95,42 @@ func (r *RedisCommand) Validate() error {
 		return errors.Errorf("unsupported Redis action %s", r.Action)
 	}
 	return nil
+}
+
+// Redis scales the current limit, so a percentage above 100 can raise it.
+func (r *RedisCommand) cachePercentage() (*big.Rat, error) {
+	number, ok := strings.CutSuffix(r.Percent, "%")
+	// Keep the original numeric syntax. Rat alone also accepts fractions like "1/2".
+	if n, err := strconv.ParseFloat(number, 64); !ok || err != nil || n <= 0 {
+		return nil, errors.New("expected a positive percentage such as 50% or 125%")
+	}
+	percent, ok := new(big.Rat).SetString(number)
+	if !ok {
+		return nil, errors.New("expected a finite percentage")
+	}
+	return percent, nil
+}
+
+// CacheLimit returns the maxmemory value to apply without changing the recovery data.
+func (r *RedisCommand) CacheLimit() (string, error) {
+	if r.Percent == "" {
+		return r.CacheSize, nil
+	}
+	percent, err := r.cachePercentage()
+	if err != nil {
+		return "", err
+	}
+	current, err := strconv.ParseInt(r.OriginCacheSize, 10, 64)
+	if err != nil {
+		return "", err
+	}
+	// Keep the exact ratio until the final division into whole bytes.
+	size := percent.Mul(percent, big.NewRat(current, 100))
+	bytes := new(big.Int).Quo(size.Num(), size.Denom())
+	if !bytes.IsInt64() {
+		return "", errors.New("Redis cache limit exceeds the supported byte range")
+	}
+	return bytes.String(), nil
 }
 
 func (r RedisCommand) RecoverData() string {
