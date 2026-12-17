@@ -14,6 +14,8 @@
 package chaosd
 
 import (
+	"path/filepath"
+
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon"
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
 
@@ -24,6 +26,7 @@ import (
 )
 
 type Server struct {
+	ruleLockPath string
 	expStore     core.ExperimentStore
 	ExpRun       core.ExperimentRunStore
 	Cron         scheduler.Scheduler
@@ -47,6 +50,7 @@ func NewServer(
 	cron scheduler.Scheduler,
 ) *Server {
 	return &Server{
+		ruleLockPath: filepath.Join(utils.GetProgramPath(), "chaosd.network.lock"),
 		conf:         conf,
 		expStore:     exp,
 		Cron:         cron,

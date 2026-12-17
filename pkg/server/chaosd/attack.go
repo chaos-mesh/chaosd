@@ -16,6 +16,7 @@ package chaosd
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/google/uuid"
@@ -131,6 +132,11 @@ func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environm
 				}
 				if err == nil {
 					publishRecovery()
+				} else if cmd, ok := options.(*core.NetworkCommand); ok && cmd.RollbackFailed {
+					// A failed run has no recovery timer. Stop subsequent runs and
+					// retain the experiment UID for an explicit recovery attempt.
+					return errors.Join(err, env.Chaos.Cron.Remove(exp.ID),
+						env.Chaos.expStore.Update(context.Background(), exp.Uid, core.Error, err.Error(), cmd.RecoverData()))
 				}
 				return err
 			},

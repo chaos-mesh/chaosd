@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Network `dns` changes and restores the system resolver only when `dns-server` is supplied. Specify a server, a `dns-domain-name` and `dns-ip` pair, or both. To reproduce the old default, explicitly set `dns-server` to `123.123.123.123`.
 - Starting or recovering a network experiment preserves active TCP exceptions, rule order and interface selection. Chaosd stops before replacing rules if legacy chains cannot be matched to their experiment or if filtered traffic control rules would overwrite each other across interfaces.
+- Network rule changes now run one at a time across the CLI, HTTP service and scheduled jobs sharing a database. Failed changes restore the previous rules. If rollback fails, Chaosd stops the affected schedule and reports the experiment UID for a recovery retry.
 - Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.
 - Default network `flood` to one parallel stream in the API. Timed floods require at least 10 ms. Immediate floods still allow `0` for an unlimited run. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.
 - Validate network downtime before disabling an interface and reject negative network and HTTP delays or jitter. Pressing Ctrl+C during a timed `network down` no longer interrupts the scheduled restoration.

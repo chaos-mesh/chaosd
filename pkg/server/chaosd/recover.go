@@ -38,7 +38,7 @@ func (s *Server) RecoverAttack(uid string) error {
 		return nil
 	}
 
-	if exp.Status != core.Success && exp.Status != core.Scheduled {
+	if exp.Status != core.Success && exp.Status != core.Scheduled && !canRetryNetworkRollback(exp) {
 		return perr.Errorf("can not recover %s experiment", exp.Status)
 	}
 
@@ -95,4 +95,16 @@ func (s *Server) RecoverAttack(uid string) error {
 		return perr.WithStack(err)
 	}
 	return nil
+}
+
+func canRetryNetworkRollback(exp *core.Experiment) bool {
+	if exp.Status != core.Error || exp.Kind != core.NetworkAttack {
+		return false
+	}
+	options, err := exp.GetRequestCommand()
+	if err != nil {
+		return false
+	}
+	cmd := options.(*core.NetworkCommand)
+	return cmd.RollbackFailed && (cmd.NeedApplyTC() || cmd.Action == core.NetworkPartitionAction)
 }

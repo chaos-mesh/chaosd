@@ -36,6 +36,7 @@ import (
 	"github.com/pingcap/log"
 	"github.com/shirou/gopsutil/v4/process"
 	"go.uber.org/zap"
+	"golang.org/x/sys/unix"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
@@ -102,62 +103,95 @@ func ipsetName(attack *core.NetworkCommand, uid string) string {
 	return ""
 }
 
+// Use separate open file descriptions so the same lock covers HTTP requests,
+// cron jobs and CLI processes sharing the database beside the executable.
+func (s *Server) lockNetworkRules() (*os.File, error) {
+	f, err := os.OpenFile(s.ruleLockPath, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 func (s *Server) applyNetworkRules(attack *core.NetworkCommand, uid string) error {
+	lock, err := s.lockNetworkRules()
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
 	chains, err := s.savedChains("")
 	if err != nil {
 		return err
 	}
-	ipset := ipsetName(attack, uid)
+	name := ipsetName(attack, uid)
+	var added []*pb.Chain
+	if attack.NeedAdditionalChains() {
+		added, err = attack.AdditionalChain(name, attack.Device, uid)
+		if err != nil {
+			return err
+		}
+	}
 	var newTC *pb.Tc
 	if attack.NeedApplyTC() {
-		newTC, err = attack.ToTC(ipset)
+		newTC, err = attack.ToTC(name)
 		if err != nil {
 			return perrors.WithStack(err)
 		}
 	}
-	tcs, err := s.replayTCs("", newTC)
+	previousTCs, err := s.savedTCs("")
 	if err != nil {
 		return err
 	}
-	if ipset != "" {
-		if err := s.applyIPSet(attack, ipset, uid); err != nil {
+	tcs := previousTCs
+	if newTC != nil {
+		tcs = append(tcs, newTC)
+	}
+	if err := validateTCDevices(tcs); err != nil {
+		return err
+	}
+	var ipset *pb.IPSet
+	if name != "" {
+		ipset, err = attack.ToIPSet(name)
+		if err != nil {
 			return err
 		}
+		if _, err := s.svr.FlushIPSets(context.Background(), &pb.IPSetsRequest{Ipsets: []*pb.IPSet{ipset}}); err != nil {
+			return perrors.WithStack(err)
+		}
 	}
-	if err := s.applyIptables(attack, ipset, uid, chains); err != nil {
-		return err
+
+	// Both daemon calls replace host-wide state and may fail after changing it.
+	// Keep the previous rules available even if persisting the new ones fails.
+	err = s.replaceNetworkRules(append(chains, added...), tcs)
+	var cleanupErr error
+	if err == nil {
+		err = s.saveNetworkRules(attack, uid, ipset, added, newTC)
+		if err == nil {
+			return nil
+		}
+		cleanupErr = s.deleteNetworkRules(uid)
 	}
-	// Replacing iptables chains also clears the filters installed by SetTcs.
-	if _, err := s.svr.SetTcs(context.Background(), &pb.TcsRequest{Tcs: tcs}); err != nil {
-		return perrors.WithStack(err)
+	if rollbackErr := errors.Join(s.replaceNetworkRules(chains, previousTCs), cleanupErr); rollbackErr != nil {
+		attack.RollbackFailed = true
+		return fmt.Errorf("%w, network rollback failed: %w. Retry recovery for experiment %s", err, rollbackErr, uid)
 	}
-	if newTC != nil {
-		return s.saveTC(attack, newTC, uid)
-	}
-	return nil
+	return err
 }
 
-func (s *Server) applyIPSet(attack *core.NetworkCommand, name, uid string) error {
-	ipset, err := attack.ToIPSet(name)
-	if err != nil {
+// Replacing iptables chains also clears the filters installed by SetTcs.
+func (s *Server) replaceNetworkRules(chains []*pb.Chain, tcs []*pb.Tc) error {
+	ctx := context.Background()
+	if _, err := s.svr.SetIptablesChains(ctx, &pb.IptablesChainsRequest{Chains: chains}); err != nil {
 		return perrors.WithStack(err)
 	}
-
-	if _, err := s.svr.FlushIPSets(context.Background(), &pb.IPSetsRequest{
-		Ipsets:  []*pb.IPSet{ipset},
-		EnterNS: false,
-	}); err != nil {
+	if _, err := s.svr.SetTcs(ctx, &pb.TcsRequest{Tcs: tcs}); err != nil {
 		return perrors.WithStack(err)
 	}
-
-	if err := s.ipsetRule.Set(context.Background(), &core.IPSetRule{
-		Name:       ipset.Name,
-		Cidrs:      strings.Join(ipset.Cidrs, ","),
-		Experiment: uid,
-	}); err != nil {
-		return perrors.WithStack(err)
-	}
-
 	return nil
 }
 
@@ -218,25 +252,16 @@ func (s *Server) restoreLegacyChains(uid string, rows core.IptablesRuleList) err
 	return nil
 }
 
-func (s *Server) applyIptables(attack *core.NetworkCommand, ipset, uid string, chains []*pb.Chain) error {
-	var err error
-	var newChains []*pb.Chain
-	// Presently, only partition and delay with `accept-tcp-flags` need to add additional chains
-	if attack.NeedAdditionalChains() {
-		newChains, err = attack.AdditionalChain(ipset, attack.Device, uid)
-		if err != nil {
+func (s *Server) saveNetworkRules(attack *core.NetworkCommand, uid string, ipset *pb.IPSet, newChains []*pb.Chain, newTC *pb.Tc) error {
+	if ipset != nil {
+		if err := s.ipsetRule.Set(context.Background(), &core.IPSetRule{
+			Name:       ipset.Name,
+			Cidrs:      strings.Join(ipset.Cidrs, ","),
+			Experiment: uid,
+		}); err != nil {
 			return perrors.WithStack(err)
 		}
-		chains = append(chains, newChains...)
 	}
-
-	if _, err := s.svr.SetIptablesChains(context.Background(), &pb.IptablesChainsRequest{
-		Chains:  chains,
-		EnterNS: false,
-	}); err != nil {
-		return perrors.WithStack(err)
-	}
-
 	for _, newChain := range newChains {
 		if err := s.iptablesRule.Set(context.Background(), &core.IptablesRule{
 			Name:       newChain.Name,
@@ -252,24 +277,24 @@ func (s *Server) applyIptables(attack *core.NetworkCommand, ipset, uid string, c
 		}
 	}
 
+	if newTC != nil {
+		return s.saveTC(attack, newTC, uid)
+	}
 	return nil
 }
 
 // SetTcs flushes every interface before grouping the supplied rules by device.
-func (s *Server) replayTCs(exclude string, add *pb.Tc) ([]*pb.Tc, error) {
+func (s *Server) savedTCs(exclude string) ([]*pb.Tc, error) {
 	rules, err := s.tcRule.List(context.Background())
 	if err != nil {
 		return nil, perrors.WithStack(err)
 	}
 	rules = slices.DeleteFunc(rules, func(r *core.TCRule) bool { return exclude != "" && r.Experiment == exclude })
 	slices.SortFunc(rules, func(a, b *core.TCRule) int { return cmp.Compare(a.ID, b.ID) })
-	tcs, err := core.TCRuleList(rules).ToTCs()
-	if err != nil {
-		return nil, err
-	}
-	if add != nil {
-		tcs = append(tcs, add)
-	}
+	return core.TCRuleList(rules).ToTCs()
+}
+
+func validateTCDevices(tcs []*pb.Tc) error {
 	// The daemon reuses TC-TABLES-0 on every device with filters,
 	// but iptables chains share a namespace. Reject collisions before flushing.
 	var filtered *pb.Tc
@@ -278,11 +303,11 @@ func (s *Server) replayTCs(exclude string, add *pb.Tc) ([]*pb.Tc, error) {
 			continue
 		}
 		if filtered != nil && filtered.Device != tc.Device {
-			return nil, perrors.Errorf("cannot combine filtered traffic control on %q and %q", filtered.Device, tc.Device)
+			return perrors.Errorf("cannot combine filtered traffic control on %q and %q", filtered.Device, tc.Device)
 		}
 		filtered = tc
 	}
-	return tcs, nil
+	return nil
 }
 
 func (s *Server) saveTC(attack *core.NetworkCommand, newTC *pb.Tc, uid string) error {
@@ -500,29 +525,36 @@ func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
 }
 
 func (s *Server) recoverNetworkRules(uid string) error {
-	tcs, err := s.replayTCs(uid, nil)
+	lock, err := s.lockNetworkRules()
 	if err != nil {
+		return err
+	}
+	defer lock.Close()
+
+	tcs, err := s.savedTCs(uid)
+	if err != nil {
+		return err
+	}
+	if err := validateTCDevices(tcs); err != nil {
 		return err
 	}
 	chains, err := s.savedChains(uid)
 	if err != nil {
 		return err
 	}
+	if err := s.replaceNetworkRules(chains, tcs); err != nil {
+		return err
+	}
+	return s.deleteNetworkRules(uid)
+}
 
+func (s *Server) deleteNetworkRules(uid string) error {
 	ctx := context.Background()
-	if _, err := s.svr.SetIptablesChains(ctx, &pb.IptablesChainsRequest{Chains: chains}); err != nil {
-		return perrors.WithStack(err)
-	}
-	if _, err := s.svr.SetTcs(ctx, &pb.TcsRequest{Tcs: tcs}); err != nil {
-		return perrors.WithStack(err)
-	}
-	if err := s.iptablesRule.DeleteByExperiment(ctx, uid); err != nil {
-		return perrors.WithStack(err)
-	}
-	if err := s.tcRule.DeleteByExperiment(ctx, uid); err != nil {
-		return perrors.WithStack(err)
-	}
-	return s.ipsetRule.DeleteByExperiment(ctx, uid)
+	return errors.Join(
+		s.iptablesRule.DeleteByExperiment(ctx, uid),
+		s.tcRule.DeleteByExperiment(ctx, uid),
+		s.ipsetRule.DeleteByExperiment(ctx, uid),
+	)
 }
 
 func (s *Server) updateDNSServer(attack *core.NetworkCommand) error {

@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -125,7 +126,7 @@ func (s *failingTCQueryStore) List(context.Context) ([]*core.TCRule, error) {
 func TestRecoverTCQueryFailure(t *testing.T) {
 	queryErr := errors.New("TC rule query failed")
 	// A nil daemon makes any SetTcs call fail before it can change host rules.
-	server := &Server{tcRule: &failingTCQueryStore{err: queryErr}}
+	server := &Server{ruleLockPath: filepath.Join(t.TempDir(), "network.lock"), tcRule: &failingTCQueryStore{err: queryErr}}
 	if err := server.recoverNetworkRules(uuid.NewString()); !errors.Is(err, queryErr) {
 		t.Fatalf("recoverNetworkRules error = %v, want query error", err)
 	}
@@ -133,6 +134,8 @@ func TestRecoverTCQueryFailure(t *testing.T) {
 
 type recordingDaemon struct {
 	pb.UnimplementedChaosDaemonServer
+	mu     sync.Mutex
+	failTC int
 	dns    []*pb.SetDNSServerRequest
 	chains []*pb.Chain
 	tcs    []*pb.Tc
@@ -148,11 +151,20 @@ func (*recordingDaemon) FlushIPSets(context.Context, *pb.IPSetsRequest) (*emptyp
 }
 
 func (d *recordingDaemon) SetIptablesChains(_ context.Context, req *pb.IptablesChainsRequest) (*emptypb.Empty, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.chains = req.Chains
 	return &emptypb.Empty{}, nil
 }
 
 func (d *recordingDaemon) SetTcs(_ context.Context, req *pb.TcsRequest) (*emptypb.Empty, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failTC > 0 {
+		d.failTC--
+		d.tcs = nil // SetTcs flushes existing rules before adding the new ones.
+		return nil, errors.New("TC replay failed")
+	}
 	d.tcs = req.Tcs
 	return &emptypb.Empty{}, nil
 }
@@ -232,6 +244,7 @@ func openNetworkServer(t *testing.T, path string, d *recordingDaemon) (*Server, 
 	s := NewServer(nil, exps, runs, network.NewIPSetRuleStore(store), network.NewIptablesRuleStore(store),
 		network.NewTCRuleStore(store), nil, scheduler.NewScheduler(runs, exps))
 	s.svr = d
+	s.ruleLockPath = path + ".lock"
 	return s, db
 }
 
@@ -340,4 +353,140 @@ func TestNetworkReplayConflict(t *testing.T) {
 	rules, err := s.tcRule.FindByExperiment(t.Context(), uid)
 	require.NoError(t, err)
 	require.Len(t, rules, 1)
+}
+
+func testPartition() *core.NetworkCommand {
+	cmd := core.NewNetworkCommand()
+	cmd.Action, cmd.Direction, cmd.Device = core.NetworkPartitionAction, "both", "test1"
+	cmd.IPAddress = "192.0.2.2"
+	return cmd
+}
+
+func TestNetworkRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		failures  int
+		scheduled bool
+	}{
+		{"restore previous rules", 1, false},
+		{"retry after restart", 2, false},
+		{"scheduled retry", 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "network.db")
+			d := &recordingDaemon{}
+			s, _ := openNetworkServer(t, path, d)
+			a := testPartition()
+			a.IPAddress = "192.0.2.1"
+			_, err := s.ExecuteAttack(NetworkAttack, a, core.CommandMode)
+			require.NoError(t, err)
+			delay := core.NewNetworkCommand()
+			delay.Action, delay.Device, delay.Latency = core.NetworkDelayAction, "test2", "10ms"
+			delay.CompleteDefaults()
+			_, err = s.ExecuteAttack(NetworkAttack, delay, core.CommandMode)
+			require.NoError(t, err)
+			chains, tcs := d.chains, d.tcs
+
+			b := testPartition()
+			if tc.scheduled {
+				b.Schedule, b.Duration = "@every 1h", "1ms"
+			}
+			d.failTC = tc.failures
+			uid, err := s.ExecuteAttack(NetworkAttack, b, core.ServerMode)
+			if tc.scheduled {
+				require.NoError(t, err)
+				s.Cron.Entries()[0].Job.Run()
+				require.Empty(t, s.Cron.Entries())
+			} else {
+				require.ErrorContains(t, err, "TC replay failed")
+			}
+			exp, err := s.expStore.FindByUid(t.Context(), uid)
+			require.NoError(t, err)
+			require.Equal(t, core.Error, exp.Status)
+			assert.Equal(t, chains, d.chains)
+			rows, err := s.iptablesRule.FindByExperiment(t.Context(), uid)
+			require.NoError(t, err)
+			assert.Empty(t, rows)
+			sets, err := s.ipsetRule.FindByExperiment(t.Context(), uid)
+			require.NoError(t, err)
+			assert.Empty(t, sets)
+			if tc.failures == 1 {
+				require.Error(t, s.RecoverAttack(uid))
+			} else {
+				require.Contains(t, exp.Message, "rollback")
+				require.Contains(t, exp.Message, uid)
+				s, _ = openNetworkServer(t, path, d)
+				require.NoError(t, s.RecoverAttack(uid))
+				require.Equal(t, chains, d.chains)
+			}
+			require.Equal(t, tcs, d.tcs)
+		})
+	}
+}
+
+func TestNetworkRollbackPartialWrite(t *testing.T) {
+	d := &recordingDaemon{}
+	s, db := openNetworkServer(t, filepath.Join(t.TempDir(), "network.db"), d)
+	// The IP set and OUTPUT chain have been saved when the INPUT insert fails.
+	require.NoError(t, db.Exec(`CREATE TRIGGER fail_input BEFORE INSERT ON iptables_rules
+		WHEN NEW.direction = 'INPUT' BEGIN SELECT RAISE(ABORT, 'input insert failed'); END`).Error)
+	_, err := s.ExecuteAttack(NetworkAttack, testPartition(), core.CommandMode)
+	require.ErrorContains(t, err, "input insert failed")
+	require.Empty(t, d.chains)
+	chains, err := s.iptablesRule.List(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, chains)
+	sets, err := s.ipsetRule.List(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, sets)
+}
+
+type pausedDaemon struct {
+	*recordingDaemon
+	entered, resume chan struct{}
+}
+
+func (d *pausedDaemon) SetIptablesChains(ctx context.Context, req *pb.IptablesChainsRequest) (*emptypb.Empty, error) {
+	close(d.entered)
+	<-d.resume
+	return d.recordingDaemon.SetIptablesChains(ctx, req)
+}
+
+func TestNetworkConcurrentRecovery(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "network.db")
+	d := &recordingDaemon{}
+	s, _ := openNetworkServer(t, path, d)
+	other, _ := openNetworkServer(t, path, d)
+	uid, err := s.ExecuteAttack(NetworkAttack, testPartition(), core.ServerMode)
+	require.NoError(t, err)
+
+	// Pause B after reading A's rules. A recovery must wait for B to commit.
+	gate := &pausedDaemon{d, make(chan struct{}), make(chan struct{})}
+	s.svr = gate
+	applied, recovered := make(chan error, 1), make(chan error, 1)
+	go func() {
+		b := core.NewNetworkCommand()
+		b.Action, b.Device, b.Latency = core.NetworkDelayAction, "test1", "10ms"
+		b.CompleteDefaults()
+		_, err := s.ExecuteAttack(NetworkAttack, b, core.ServerMode)
+		applied <- err
+	}()
+	select {
+	case <-gate.entered:
+	case err := <-applied:
+		t.Fatalf("attack returned before setting chains: %v", err)
+	}
+	go func() { recovered <- other.RecoverAttack(uid) }()
+	select {
+	case err := <-recovered:
+		close(gate.resume)
+		<-applied
+		t.Fatalf("recovery ran while B was applying rules: %v, remaining chains: %v", err, d.chains)
+	case <-time.After(150 * time.Millisecond):
+		close(gate.resume)
+	}
+	require.NoError(t, <-applied)
+	require.NoError(t, <-recovered)
+	require.Empty(t, d.chains)
+	require.Len(t, d.tcs, 1)
 }

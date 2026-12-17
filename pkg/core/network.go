@@ -47,6 +47,9 @@ type NetworkCommand struct {
 
 	Direction string `json:"direction,omitempty"`
 
+	// Only a failed rollback permits manual recovery of a failed network attack.
+	RollbackFailed bool `json:"rollback-failed,omitempty" swaggerignore:"true"`
+
 	// used for DNS attack
 	DNSServer     string `json:"dns-server,omitempty"`
 	DNSIp         string `json:"dns-ip,omitempty"`
@@ -332,6 +335,7 @@ func (n *NetworkCommand) IperfDuration() (string, error) {
 }
 
 func (n *NetworkCommand) CompleteDefaults() {
+	n.RollbackFailed = false
 	if n.Action != NetworkFloodAction {
 		n.Parallel = 0
 	}
