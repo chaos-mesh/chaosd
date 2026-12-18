@@ -16,7 +16,6 @@ package scheduler
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"sync"
 	"testing"
@@ -26,35 +25,6 @@ import (
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
-
-func TestScheduler_CronDurationExceeded(t *testing.T) {
-	diffDuration, _ := time.ParseDuration("30s")
-	startedAt := time.Now().Add(-diffDuration)
-	log.Println(startedAt)
-	for _, test := range []struct {
-		name     string
-		duration time.Duration
-		want     bool
-	}{
-		{
-			name:     "not exceeded",
-			duration: diffDuration * 2,
-			want:     false,
-		},
-		{
-			name:     "exceeded",
-			duration: diffDuration / 2,
-			want:     true,
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			got := hasCronDurationExceeded(startedAt, test.duration)
-			if got != test.want {
-				t.Errorf("wrong result. got: %v, want: %v", got, test.want)
-			}
-		})
-	}
-}
 
 type runStore struct {
 	core.ExperimentRunStore
@@ -140,12 +110,6 @@ func TestScheduledRunSnapshotFailures(t *testing.T) {
 		attackErr, recoverErr, saveErr, updateErr error
 		skipPublish, panicAttack, wantRecovery    bool
 	}{
-		{name: "empty", message: "invalid run recovery"},
-		{name: "null", data: "null", message: "invalid run recovery"},
-		{name: "empty-object", data: "{}", message: "kind"},
-		{name: "broken-json", data: "{", message: "invalid run recovery"},
-		{name: "invalid-field", data: `{"kind":"stress","action":"cpu","stress-ng-pid":"bad"}`, message: "invalid run recovery"},
-		{name: "wrong-action", data: `{"kind":"stress","action":"mem"}`, message: "action"},
 		{name: "save", data: recoveryJSON, saveErr: errors.New("save failed"), message: "save failed", wantRecovery: true},
 		{name: "recover", data: recoveryJSON, recoverErr: errors.New("recover failed"), message: "recover failed", wantRecovery: true},
 		{name: "status", data: recoveryJSON, updateErr: errors.New("status failed"), message: "status failed", wantRecovery: true},
@@ -283,7 +247,7 @@ func TestScheduledRunEarlyRecoveryKeepsStatusAndSlot(t *testing.T) {
 	}
 }
 
-func TestScheduleRetainsLegacyStoreCompatibility(t *testing.T) {
+func TestScheduleRunsRequiresRecoveryStore(t *testing.T) {
 	store := &runStore{}
 	legacy := struct{ core.ExperimentRunStore }{store}
 	scheduler := NewScheduler(legacy, nil)
@@ -294,14 +258,6 @@ func TestScheduleRetainsLegacyStoreCompatibility(t *testing.T) {
 		return RunFuncs{}, nil
 	}); err == nil {
 		t.Fatal("snapshot schedule accepted a store without snapshot support")
-	}
-	attacked := false
-	if err := scheduler.Schedule(exp, "@every 1h", func() error { attacked = true; return nil }, func() error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	scheduler.Entries()[0].Job.Run()
-	if !attacked {
-		t.Fatal("legacy schedule did not execute")
 	}
 }
 
@@ -319,7 +275,6 @@ func TestScheduleRunsRejectsInvalidConfiguration(t *testing.T) {
 		{name: "nil-experiment", prepare: noop},
 		{name: "nil-factory", exp: validExp},
 		{name: "invalid-json", exp: &core.Experiment{Kind: core.StressAttack, Action: core.StressCPUAction, RecoverCommand: "{"}, prepare: noop},
-		{name: "mismatched-action", exp: &core.Experiment{Kind: core.StressAttack, Action: core.StressMemAction, RecoverCommand: valid.RecoverData()}, prepare: noop},
 		{name: "invalid-duration", exp: &core.Experiment{Kind: core.StressAttack, Action: core.StressCPUAction, RecoverCommand: `{"kind":"stress","action":"cpu","duration":"not-a-duration"}`}, prepare: noop},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

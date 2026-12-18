@@ -17,7 +17,6 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/pkg/errors"
@@ -75,16 +74,8 @@ type KafkaCommand struct {
 	NonWritable bool `json:"nonWritable,omitempty"`
 
 	// Recovery data for io and fill.
-	OriginModeOfFiles       map[string]uint32       `json:"originModeOfFiles,omitempty"`
-	OriginConfig            string                  `json:"originConfig,omitempty"`
-	OriginConfigPermissions *KafkaConfigPermissions `json:"originConfigPermissions,omitempty" swaggerignore:"true"`
-}
-
-// KafkaConfigPermissions records the permissions of the file whose contents were saved.
-type KafkaConfigPermissions struct {
-	Mode os.FileMode `json:"mode"`
-	UID  uint32      `json:"uid"`
-	GID  uint32      `json:"gid"`
+	OriginModeOfFiles map[string]uint32 `json:"originModeOfFiles,omitempty"`
+	OriginConfig      string            `json:"originConfig,omitempty"`
 }
 
 func (c *KafkaCommand) Validate() error {
@@ -113,15 +104,7 @@ func (c *KafkaCommand) Validate() error {
 		if strings.TrimSpace(c.ReloadCommand) == "" {
 			return errors.New("reloadCommand is required")
 		}
-		if err := validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY); err != nil {
-			return err
-		}
-		// Fill replaces the target, leaving the symlink in place.
-		target, err := filepath.EvalSymlinks(c.ConfigFile)
-		if err != nil {
-			return errors.Wrap(err, "configFile")
-		}
-		return validateConfigDirectory(target, "Kafka")
+		return validateConfigFile(c.ConfigFile, "configFile", os.O_RDONLY)
 	case KafkaFloodAction:
 		if c.Threads == 0 || c.Threads > math.MaxInt {
 			return errors.New("threads must be a positive integer that fits in int")

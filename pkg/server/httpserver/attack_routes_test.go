@@ -419,7 +419,7 @@ func TestNetworkTCDeviceConflict(t *testing.T) {
 		Experiment: exp.Uid, Device: "test1", Type: "NETEM", Protocal: "tcp",
 		TC: `{"loss":{"loss":"1","correlation":"0"}}`,
 	}
-	if err := store.SaveNetwork(t.Context(), exp, &core.NetworkRuleChange{TC: rule}); err != nil {
+	if err := store.SaveNetworkRules(t.Context(), exp.Uid, &core.NetworkRuleChange{TC: rule}); err != nil {
 		t.Fatal(err)
 	}
 	body := `{"action":"delay","device":"test2","latency":"10ms","ip-protocol":"tcp"}`

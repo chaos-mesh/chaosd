@@ -280,7 +280,7 @@ func NewNetworkFloodCommand(dep fx.Option, options *core.NetworkCommand) *cobra.
 	cmd.Flags().StringVarP(&options.IPAddress, "ip", "i", "", "Destination iperf server IP address (required)")
 	cmd.Flags().StringVarP(&options.Port, "port", "p", "", "Destination iperf server port (required)")
 	cmd.Flags().Int32VarP(&options.Parallel, "parallel", "", 1, "Number of parallel iperf client streams")
-	cmd.Flags().StringVarP(&options.Duration, "duration", "", "99999999", "Duration such as 500ms or 1m30s, or seconds (minimum 10ms, 0 runs indefinitely)")
+	cmd.Flags().StringVarP(&options.Duration, "duration", "", "99999999", "Duration such as 500ms or 1m30s, or seconds (0 runs indefinitely)")
 
 	return cmd
 }

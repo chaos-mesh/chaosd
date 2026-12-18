@@ -8,27 +8,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- New experiments require a valid UUID when you supply `--uid` in the CLI or `uid` in the HTTP API. Omit it to generate a UUID automatically. Existing experiments remain searchable and recoverable by their original IDs.
+- New experiments require a valid UUID when a non-empty `--uid` (CLI) or `uid` (HTTP API) is supplied, and reject reusing a UID that belongs to an active experiment. Omit `uid` (or leave it empty) to generate one automatically. Existing experiments remain searchable and recoverable by their original IDs.
 - CPU stress now requires both `load` (1–100) and `workers` (nonzero) in the CLI and HTTP API. To retain the previous CLI defaults, pass `--load 10 --workers 1`.
 - Memory stress requires a positive size without whitespace, such as `100MiB` or `25%`. Disk sizes must be positive and fit in a signed 64-bit byte count.
-- Use Go durations such as `500ms` or `1m30s` for network `down` and `flood`, HTTP delays and JVM latency. Immediate `down` and `flood` still accept seconds and JVM latency still accepts integer milliseconds. Scheduled attacks require a positive duration except for HTTP `request`. Disk reads and writes require a positive duration when supplied.
+- Use Go durations such as `500ms` or `1m30s` for network `down` and `flood`, HTTP delays, and JVM latency. Immediate `down` and `flood` also accept bare seconds, and JVM latency still accepts integer milliseconds. Scheduled attacks require a positive duration except for HTTP `request`. Disk reads and writes require a positive duration when supplied.
 - HTTP `request` requires a positive `count` in the API. The CLI still defaults to one request.
-- Kafka `io` requires a broker host and port. Kafka `fill` and `io` require a readable configuration file. Only `fill` needs write access to its directory. Redis Sentinel stop and restart require a readable and writable configuration file and permission to create files in its directory. File creation and deletion accept exactly one file or directory.
+- Kafka `io` requires a broker host and port, and Kafka `fill`/`io` require a readable configuration file. Redis Sentinel stop and restart require a readable and writable configuration file. File creation and deletion accept exactly one file or directory.
 
 ### Fixed
 
-- Network `dns` maps only the requested hostname and preserves aliases, comments, file ownership and permissions. Supply a hostname and a single IP address, a single DNS server address, or both. Only an explicit `dns-server` changes the resolver, including the former default `123.123.123.123`.
-- DNS experiments can run together when they change separate files. Chaosd saves the resolver configuration before each change and keeps conflicting experiments out until recovery finishes.
-- Starting or recovering network experiments preserves TCP exceptions, rule order, interfaces and bandwidth units. Experiments with UUIDs that share a prefix keep separate IP sets. The API returns HTTP 400 for conflicting traffic filters. Chaosd stops before replacing rules if legacy chains cannot be matched to their experiment.
-- The CLI, HTTP service and scheduled jobs serialize network changes. The network API ignores conflicting `kind` values. Chaosd rejects reuse of an active network UID and finds the current experiment even after a clock rollback.
-- Chaosd attempts to roll back failed network changes and stops future runs if scheduled recovery fails. Use `chaosd recover <UID>` to retry recovery or release a reservation interrupted before injection.
-- Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.
-- Default network `flood` to one parallel stream in the API. Timed floods require at least 10 ms. Immediate floods still allow `0` for an unlimited run. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.
-- Validate network downtime before disabling an interface and reject negative network and HTTP delays or jitter. Pressing Ctrl+C during a timed `network down` no longer interrupts the scheduled restoration.
-- Kafka `fill` uses the configuration path resolved before writing messages. It preserves permissions, ownership and symlinks and rolls back the file if reloading fails. For new experiments, rollback and recovery stop if a symlink redirects the saved path.
-- Redis key expiration preserves fractional seconds to millisecond precision. Zero still expires keys immediately.
-- Redis `cache-limit` now rejects percentages missing the `%` suffix and still accepts values above 100% to raise the current limit.
-- Check JVM, file and VM parameters before starting an experiment.
+- Network `dns` maps only the requested hostname and preserves aliases, comments, file ownership, and permissions. Supply a hostname and IP address, a DNS server address, or both; only an explicit `dns-server` changes `/etc/resolv.conf` (the former default `123.123.123.123` is no longer applied automatically). Hosts-only and resolver-only DNS experiments can run together while conflicting DNS experiments are rejected.
+- Starting or recovering network experiments preserves TCP exceptions, rule order, interfaces, and bandwidth units, and isolates IP sets by hashing the full experiment UID. Multi-interface filtered traffic control collisions are rejected with HTTP 400.
+- Persist recovery snapshots per scheduled experiment run so scheduled attacks recover using each run's captured state.
+- Treat an already exited `PortOccupyTool` process as recovered during port-occupied network recovery.
+- Keep CLI defaults isolated per subcommand. Kafka `fill` defaults to 4096-byte messages and accepts `--config`; network `down` requires its own duration and `delay` no longer inherits the partition direction.
+- Default network `flood` to one parallel stream in the API, require `peakrate` and `minburst` together for bandwidth limits, validate `network down` duration before disabling the interface, and isolate timed `network down` restoration from Ctrl+C interrupts.
+- Kafka `fill` preserves configuration file mode on write and rolls back the file if the reload command fails.
+- Redis key expiration preserves fractional seconds to millisecond precision via `PEXPIRE`, and `cache-limit` requires the `%` suffix while allowing values above 100%.
+- Validate JVM, file, and VM parameters before dispatching experiments.
 
 ## [1.6.0] - 2026-11-05
 

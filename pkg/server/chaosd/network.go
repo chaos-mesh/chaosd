@@ -22,22 +22,19 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
-	"time"
-
-	"github.com/go-logr/zapr"
 
 	"github.com/chaos-mesh/chaos-mesh/pkg/bpm"
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
+	"github.com/go-logr/zapr"
 	perrors "github.com/pingcap/errors"
 	"github.com/pingcap/log"
 	"github.com/shirou/gopsutil/v4/process"
 	"go.uber.org/zap"
-	"golang.org/x/sys/unix"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
@@ -74,10 +71,8 @@ func (n networkAttack) Attack(options core.AttackConfig, env Environment) error 
 
 		// Run the timed operation in a separate session so Ctrl+C in Chaosd's
 		// foreground process group cannot interrupt the wait or restoration.
-		const script = `ifconfig "$1" down && sleep "${@:3}" && ifconfig "$1" "$2" up`
-		args := []string{"-c", script, "network-down", attack.Device, attack.IPAddress}
-		args = append(args, strings.Fields(duration)...)
-		cmd := exec.Command("bash", args...)
+		const script = `ifconfig "$1" down && sleep "$3" && ifconfig "$1" "$2" up`
+		cmd := exec.Command("bash", "-c", script, "network-down", attack.Device, attack.IPAddress, duration)
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		return perrors.WithStack(cmd.Run())
 	case core.NetworkFloodAction:
@@ -97,27 +92,11 @@ func ipsetName(attack *core.NetworkCommand, uid string) string {
 	return "chaos-" + base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
-// Use separate open file descriptions so the same lock covers HTTP requests,
-// cron jobs and CLI processes sharing the database beside the executable.
-func (s *Server) lockNetworkRules() (*os.File, error) {
-	f, err := os.OpenFile(s.ruleLockPath, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, err
-	}
-	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	return f, nil
-}
-
 type networkRules struct {
 	chains []*pb.Chain
 	tcs    []*pb.Tc
 }
 
-// Read the rows once under the lock. Search returns newest first, but replay
-// must preserve insertion order, including an ACCEPT before its DROP.
 type storedRules struct {
 	chains core.IptablesRuleList
 	tcs    core.TCRuleList
@@ -137,7 +116,7 @@ func (s *Server) savedRules() (storedRules, error) {
 	return storedRules{chains, tcs}, nil
 }
 
-func (s *Server) replayRules(rows storedRules, exclude string) (networkRules, error) {
+func replayRules(rows storedRules, exclude string) (networkRules, error) {
 	if exclude != "" {
 		rows.chains = slices.DeleteFunc(slices.Clone(rows.chains), func(r *core.IptablesRule) bool { return r.Experiment == exclude })
 		rows.tcs = slices.DeleteFunc(slices.Clone(rows.tcs), func(r *core.TCRule) bool { return r.Experiment == exclude })
@@ -146,43 +125,10 @@ func (s *Server) replayRules(rows storedRules, exclude string) (networkRules, er
 	if err != nil {
 		return networkRules{}, err
 	}
-	if err := validateTCDevices(tcs); err != nil {
-		return networkRules{}, err
-	}
-	// Only use an old command when it accounts for every stored chain.
-	legacy := make(map[string]core.IptablesRuleList)
-	for _, rule := range rows.chains {
-		if rule.Target == "" {
-			legacy[rule.Experiment] = append(legacy[rule.Experiment], rule)
-		}
-	}
-	for uid, rules := range legacy {
-		if err := s.restoreLegacyChains(uid, rules); err != nil {
-			return networkRules{}, perrors.Annotatef(err, "cannot reconstruct iptables rules for experiment %s", uid)
-		}
-	}
 	return networkRules{rows.chains.ToChains(), tcs}, nil
 }
 
-// Recheck the reservation under the network lock just before changing the host.
-func (s *Server) networkReservation(env Environment) (*core.Experiment, error) {
-	exp, err := s.expStore.FindByUid(context.Background(), env.AttackUid)
-	if err != nil {
-		return nil, err
-	}
-	expected := core.Created
-	if env.runUID != "" {
-		expected = core.Scheduled
-	}
-	// A queued run can outlive cancellation or a failed recovery.
-	if exp.ID != env.experimentID || exp.Status != expected || exp.NetworkPending || exp.NetworkRun != "" {
-		return nil, fmt.Errorf("experiment %s is no longer available for injection", env.AttackUid)
-	}
-	return exp, nil
-}
-
 func (s *Server) applyNetworkRules(attack *core.NetworkCommand, env Environment) error {
-	// Resolving hostnames must not block recovery of other experiments.
 	uid := env.AttackUid
 	name := ipsetName(attack, uid)
 	var ipset *pb.IPSet
@@ -212,21 +158,14 @@ func (s *Server) applyNetworkRules(attack *core.NetworkCommand, env Environment)
 		return err
 	}
 
-	lock, err := s.lockNetworkRules()
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
+	s.networkMu.Lock()
+	defer s.networkMu.Unlock()
 
-	exp, err := s.networkReservation(env)
-	if err != nil {
-		return err
-	}
 	rows, err := s.savedRules()
 	if err != nil {
 		return err
 	}
-	before, err := s.replayRules(rows, "")
+	before, err := replayRules(rows, "")
 	if err != nil {
 		return err
 	}
@@ -237,20 +176,40 @@ func (s *Server) applyNetworkRules(attack *core.NetworkCommand, env Environment)
 	if err := validateTCDevices(after.tcs); err != nil {
 		return core.ErrAttackConfigValidation.WrapWithNoMessage(err)
 	}
-	if newTC != nil && hasTCFilter(newTC) && len(before.tcs) > 0 {
-		sets, err := s.ipsetRule.List(context.Background())
-		if err != nil {
-			return err
-		}
-		if change.IPSet != nil {
-			sets = append(sets, change.IPSet)
-		}
-		if err := validateTCFilters(after.tcs, sets); err != nil {
-			return err
+
+	ctx := context.Background()
+	if ipset != nil {
+		if _, err := s.svr.FlushIPSets(ctx, &pb.IPSetsRequest{Ipsets: []*pb.IPSet{ipset}}); err != nil {
+			return perrors.WithStack(err)
 		}
 	}
-	exp.NetworkRun = env.runUID
-	return s.changeNetworkRules(exp, ruleChange{before: before, after: after, delta: change, ipset: ipset})
+	if err := s.replaceNetworkRules(after.chains, after.tcs); err != nil {
+		_ = s.replaceNetworkRules(before.chains, before.tcs)
+		return err
+	}
+	if err := s.expStore.SaveNetworkRules(ctx, uid, change); err != nil {
+		_ = s.replaceNetworkRules(before.chains, before.tcs)
+		return err
+	}
+	return nil
+}
+
+func (s *Server) recoverNetworkRules(uid string) error {
+	s.networkMu.Lock()
+	defer s.networkMu.Unlock()
+
+	rows, err := s.savedRules()
+	if err != nil {
+		return err
+	}
+	after, err := replayRules(rows, uid)
+	if err != nil {
+		return err
+	}
+	if err := s.replaceNetworkRules(after.chains, after.tcs); err != nil {
+		return err
+	}
+	return s.expStore.SaveNetworkRules(context.Background(), uid, &core.NetworkRuleChange{Remove: true})
 }
 
 // Replacing iptables chains also clears the filters installed by SetTcs.
@@ -261,41 +220,6 @@ func (s *Server) replaceNetworkRules(chains []*pb.Chain, tcs []*pb.Tc) error {
 	}
 	if _, err := s.svr.SetTcs(ctx, &pb.TcsRequest{Tcs: tcs}); err != nil {
 		return perrors.WithStack(err)
-	}
-	return nil
-}
-
-func (s *Server) restoreLegacyChains(uid string, rows core.IptablesRuleList) error {
-	exp, err := s.expStore.FindByUid(context.Background(), uid)
-	if err != nil {
-		return err
-	}
-	config, err := exp.GetRequestCommand()
-	if err != nil {
-		return err
-	}
-	cmd, ok := config.(*core.NetworkCommand)
-	if !ok || !cmd.NeedAdditionalChains() || cmd.Device == "" {
-		return errors.New("missing network configuration")
-	}
-	// Chains without a saved target predate full-UID set names.
-	var ipset string
-	if cmd.NeedApplyIPSet() {
-		ipset = fmt.Sprintf("chaos-%.16s", uid)
-	}
-	chains, err := cmd.AdditionalChain(ipset, cmd.Device, uid)
-	if err != nil {
-		return err
-	}
-	if len(chains) != len(rows) {
-		return errors.New("incomplete chain list")
-	}
-	for i, ch := range chains {
-		r := rows[i]
-		if r.Name != ch.Name || r.Direction != ch.Direction.String() || r.Protocol != ch.Protocol || r.IPSets != ipset {
-			return errors.New("chain does not match saved configuration")
-		}
-		r.Target, r.Device, r.TCPFlags = ch.Target, ch.Device, ch.TcpFlags
 	}
 	return nil
 }
@@ -330,6 +254,10 @@ func newNetworkRules(attack *core.NetworkCommand, uid string, ipset *pb.IPSet, n
 		}
 	}
 	return change, nil
+}
+
+func hasTCFilter(tc *pb.Tc) bool {
+	return tc.Ipset != "" || tc.Protocol != "" || tc.SourcePort != "" || tc.EgressPort != ""
 }
 
 func validateTCDevices(tcs []*pb.Tc) error {
@@ -408,8 +336,13 @@ func (s *Server) applyFlood(attack *core.NetworkCommand) error {
 	if err != nil {
 		return err
 	}
-	cmd := bpm.DefaultProcessBuilder("bash", "-c", fmt.Sprintf("iperf -u -c %s -t %s -p %s -P %d -b %s", attack.IPAddress, seconds, attack.Port, attack.Parallel, attack.Rate)).
-		Build(context.Background())
+	cmd := bpm.DefaultProcessBuilder(
+		"iperf", "-u", "-c", attack.IPAddress,
+		"-t", seconds,
+		"-p", attack.Port,
+		"-P", strconv.Itoa(int(attack.Parallel)),
+		"-b", attack.Rate,
+	).Build(context.Background())
 
 	// Build will set SysProcAttr.Pdeathsig = syscall.SIGTERM, and so iperf will exit while chaosd exit
 	// so reset it here
@@ -433,9 +366,6 @@ func (s *Server) applyFlood(attack *core.NetworkCommand) error {
 }
 
 func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
-	if exp.ManagesNetworkState() {
-		return n.recoverNetwork(env.Chaos, &exp, env.runUID)
-	}
 	config, err := exp.GetRequestCommand()
 	if err != nil {
 		return err
@@ -443,6 +373,10 @@ func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
 	attack := config.(*core.NetworkCommand)
 
 	switch attack.Action {
+	case core.NetworkDNSAction:
+		return n.recoverDNS(attack, env)
+	case core.NetworkDelayAction, core.NetworkLossAction, core.NetworkCorruptAction, core.NetworkDuplicateAction, core.NetworkBandwidthAction, core.NetworkPartitionAction:
+		return env.Chaos.recoverNetworkRules(env.AttackUid)
 	case core.NetworkPortOccupiedAction:
 		return env.Chaos.recoverPortOccupied(attack, env.AttackUid)
 	case core.NetworkNICDownAction:
@@ -451,178 +385,6 @@ func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
 		return env.Chaos.recoverFlood(attack)
 	}
 	return nil
-}
-
-func (n networkAttack) recoverNetwork(s *Server, request *core.Experiment, runUID string) (err error) {
-	lock, err := s.lockNetworkRules()
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
-
-	ctx := context.Background()
-	exp, err := s.expStore.FindByUid(ctx, request.Uid)
-	if err != nil {
-		return err
-	}
-	// An old timer or a concurrent retry must not remove a newer run's rules.
-	if exp.ID != request.ID || (runUID != "" && exp.NetworkRun != runUID) {
-		return nil
-	}
-	if runUID != "" {
-		// Even successful compensation leaves the run active. Record a retryable
-		// error before releasing the lock, including failures before replay.
-		defer func() {
-			if err != nil {
-				exp.Status, exp.Message, exp.NetworkPending = core.Error, err.Error(), true
-				err = errors.Join(err, s.expStore.SaveNetwork(ctx, exp, nil))
-			}
-		}()
-	} else {
-		// A rule change records its intent under this lock before touching
-		// the host. A reservation alone can be canceled without replaying rules.
-		if exp.Status == core.Created && !exp.NetworkPending && exp.NetworkRun == "" {
-			exp.Status = core.Destroyed
-			return s.expStore.SaveNetwork(ctx, exp, nil)
-		}
-		scheduled := exp.Status == core.Scheduled
-		if scheduled {
-			if err := s.Cron.Remove(exp.ID); err != nil {
-				return err
-			}
-		}
-		if !exp.NetworkPending && (scheduled || exp.Status == core.Destroyed) {
-			// Canceling a schedule leaves its current timer in charge. A missed
-			// or failed timer can leave live rules even if no error could be saved.
-			waiting, err := s.awaitingNetworkTimer(exp)
-			if err != nil {
-				return err
-			}
-			if exp.NetworkRun == "" || waiting {
-				if !scheduled {
-					return nil
-				}
-				exp.Status = core.Destroyed
-				return s.expStore.SaveNetwork(ctx, exp, nil)
-			}
-		} else if !exp.NetworkPending && exp.Status != core.Success {
-			return fmt.Errorf("can not recover %s experiment", exp.Status)
-		}
-		if scheduled {
-			// A retry after an interrupted run terminates the canceled schedule.
-			exp.Status = core.Error
-		}
-	}
-
-	if exp.Action == core.NetworkDNSAction {
-		return n.restoreDNS(s, exp)
-	}
-
-	rows, err := s.savedRules()
-	if err != nil {
-		return err
-	}
-	after, err := s.replayRules(rows, exp.Uid)
-	if err != nil {
-		return err
-	}
-	// The retiring experiment alone may have incomplete legacy rows. In
-	// that case protect the remaining rules without inventing the old ones.
-	before, snapshotErr := s.replayRules(rows, "")
-	if snapshotErr != nil {
-		before = after
-	}
-	return s.changeNetworkRules(exp, ruleChange{before: before, after: after, snapshotErr: snapshotErr,
-		delta: &core.NetworkRuleChange{Remove: true}})
-}
-
-func (s *Server) awaitingNetworkTimer(exp *core.Experiment) (bool, error) {
-	if exp.NetworkRun == "" {
-		return false, nil
-	}
-	run, err := s.ExpRun.LatestRun(context.Background(), exp.ID)
-	if err != nil || run == nil || run.UID != exp.NetworkRun || run.Status != core.RunStarted {
-		return false, err
-	}
-	cmd, err := exp.GetRequestCommand()
-	if err != nil {
-		return false, err
-	}
-	duration, err := cmd.ScheduleDuration()
-	return duration != nil && time.Now().Before(run.StartAt.Add(*duration)), err
-}
-
-type ruleChange struct {
-	before, after networkRules
-	snapshotErr   error
-	delta         *core.NetworkRuleChange
-	ipset         *pb.IPSet
-}
-
-// changeNetworkRules runs under the shared lock. The first short transaction
-// leaves a retry path even if every write after the first daemon call fails.
-func (s *Server) changeNetworkRules(exp *core.Experiment, change ruleChange) error {
-	ctx := context.Background()
-	intent := *exp
-	intent.NetworkPending = true
-	if err := s.expStore.SaveNetwork(ctx, &intent, nil); err != nil {
-		return err
-	}
-
-	if change.ipset != nil {
-		if _, err := s.svr.FlushIPSets(ctx, &pb.IPSetsRequest{Ipsets: []*pb.IPSet{change.ipset}}); err != nil {
-			// No shared iptables or TC rules have changed yet.
-			return s.failedNetworkChange(exp, err, nil)
-		}
-	}
-	err := s.replaceNetworkRules(change.after.chains, change.after.tcs)
-	if err == nil {
-		done := *exp
-		done.NetworkPending, done.Message = false, ""
-		if change.delta.Remove {
-			done.NetworkRun = ""
-			if done.Status != core.Scheduled {
-				done.Status = core.Destroyed
-			}
-		} else if done.NetworkRun == "" {
-			done.Status = core.Success
-		}
-		err = s.expStore.SaveNetwork(ctx, &done, change.delta)
-		if err == nil {
-			return nil
-		}
-	}
-
-	rollbackErr := errors.Join(change.snapshotErr, s.replaceNetworkRules(change.before.chains, change.before.tcs))
-	if rollbackErr != nil {
-		err = fmt.Errorf("%w, network rollback failed: %w. Retry recovery for experiment %s", err, rollbackErr, exp.Uid)
-	}
-	if change.delta.Remove && exp.NetworkRun != "" {
-		// The run remains recoverable through its durable intent. The timer
-		// also records the error on the schedule before releasing the lock.
-		return err
-	}
-	return s.failedNetworkChange(exp, err, rollbackErr)
-}
-
-func (s *Server) failedNetworkChange(exp *core.Experiment, cause, rollbackErr error) error {
-	scheduled := exp.NetworkRun != ""
-	if rollbackErr != nil {
-		exp.NetworkPending = true
-	} else {
-		exp.NetworkRun = ""
-	}
-	if rollbackErr != nil || exp.Status == core.Created {
-		exp.Status, exp.Message = core.Error, cause.Error()
-	}
-	saveErr := s.expStore.SaveNetwork(context.Background(), exp, nil)
-	if saveErr != nil {
-		cause = errors.Join(cause, fmt.Errorf("retry recovery for experiment %s: %w", exp.Uid, saveErr))
-	}
-	if scheduled && (rollbackErr != nil || saveErr != nil) {
-		return errors.Join(cause, s.Cron.Remove(exp.ID))
-	}
-	return cause
 }
 
 func (s *Server) updateDNSServer(attack *core.NetworkCommand) error {
