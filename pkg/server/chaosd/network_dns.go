@@ -218,7 +218,11 @@ func (n networkAttack) restoreResolver(s *Server, cmd *core.NetworkCommand, orig
 			lines[i] = injected
 		}
 	}
-	if !bytes.HasPrefix(bytes.Join(lines, []byte("\n")), current) && !bytes.HasPrefix(original, current) {
+	applied := bytes.Join(lines, []byte("\n"))
+	if !bytes.HasPrefix(applied, current) && !bytes.HasPrefix(original, current) {
+		if bytes.Equal(applied, original) {
+			return nil
+		}
 		for line := range bytes.SplitSeq(current, []byte("\n")) {
 			fields := bytes.Fields(line)
 			if len(fields) >= 2 && string(fields[0]) == "nameserver" && string(fields[1]) == cmd.DNSServer {
