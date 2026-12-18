@@ -34,7 +34,7 @@ func (s *recoveryStore) FindByUid(context.Context, string) (*core.Experiment, er
 	return s.exp, nil
 }
 
-func (s *recoveryStore) Update(_ context.Context, _, status, _, _ string) error {
+func (s *recoveryStore) UpdateByID(_ context.Context, _ uint, status, _, _ string) error {
 	s.updated = true
 	s.exp.Status = status
 	return nil

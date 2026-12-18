@@ -34,6 +34,10 @@ func (s *Server) RecoverAttack(uid string) error {
 		return perr.Errorf("experiment %s not found", uid)
 	}
 
+	if exp.ManagesNetworkState() {
+		return NetworkAttack.Recover(*exp, s.newEnvironment(uid))
+	}
+
 	if exp.Status == core.Destroyed {
 		return nil
 	}
@@ -91,7 +95,7 @@ func (s *Server) RecoverAttack(uid string) error {
 		}
 	}
 
-	if err := s.expStore.Update(context.Background(), uid, core.Destroyed, "", exp.RecoverCommand); err != nil {
+	if err := s.expStore.UpdateByID(context.Background(), exp.ID, core.Destroyed, "", exp.RecoverCommand); err != nil {
 		return perr.WithStack(err)
 	}
 	return nil

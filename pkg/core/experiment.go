@@ -64,6 +64,10 @@ type ExperimentStore interface {
 	ListByStatus(ctx context.Context, status string) ([]*Experiment, error)
 	FindByUid(ctx context.Context, uid string) (*Experiment, error)
 	Set(ctx context.Context, exp *Experiment) error
+	CreateIfAvailable(ctx context.Context, exp *Experiment) error
+	ActiveDNS(ctx context.Context) ([]*Experiment, error)
+	SaveNetwork(ctx context.Context, exp *Experiment, change *NetworkRuleChange) error
+	UpdateByID(ctx context.Context, id uint, status, msg, command string) error
 	Update(ctx context.Context, uid, status, msg string, command string) error
 }
 
@@ -82,7 +86,27 @@ type Experiment struct {
 	RecoverCommand string `json:"recover_command"`
 	LaunchMode     string `json:"launch_mode"`
 
+	// NetworkPending marks an unfinished rule or DNS change.
+	// NetworkRun identifies the scheduled run that owns the host changes.
+	NetworkPending bool   `json:"-"`
+	NetworkRun     string `json:"-"`
+	// ResolverOriginal is NULL for experiments created before resolver snapshots.
+	ResolverOriginal []byte `json:"-"`
+
 	cachedRequestCommand AttackConfig
+}
+
+// ManagesNetworkState covers actions that reserve shared host resources.
+func (exp *Experiment) ManagesNetworkState() bool {
+	return exp.UsesNetworkRules() || exp.Kind == NetworkAttack && exp.Action == NetworkDNSAction
+}
+
+func (exp *Experiment) UsesNetworkRules() bool {
+	if exp.Kind != NetworkAttack {
+		return false
+	}
+	cmd := NetworkCommand{CommonAttackConfig: CommonAttackConfig{Action: exp.Action}}
+	return cmd.NeedApplyTC() || exp.Action == NetworkPartitionAction
 }
 
 func (exp *Experiment) GetRequestCommand() (AttackConfig, error) {

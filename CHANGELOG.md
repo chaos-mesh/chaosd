@@ -17,6 +17,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Network `dns` maps only the requested hostname and preserves aliases, comments, file ownership and permissions. Supply a hostname and a single IP address, a single DNS server address, or both. Only an explicit `dns-server` changes the resolver, including the former default `123.123.123.123`.
+- DNS experiments can run together when they change separate files. Chaosd saves the resolver configuration before each change and keeps conflicting experiments out until recovery finishes.
+- Starting or recovering network experiments preserves TCP exceptions, rule order, interfaces and bandwidth units. Experiments with UUIDs that share a prefix keep separate IP sets. The API returns HTTP 400 for conflicting traffic filters. Chaosd stops before replacing rules if legacy chains cannot be matched to their experiment.
+- The CLI, HTTP service and scheduled jobs serialize network changes. The network API ignores conflicting `kind` values. Chaosd rejects reuse of an active network UID and finds the current experiment even after a clock rollback.
+- Chaosd attempts to roll back failed network changes and stops future runs if scheduled recovery fails. Use `chaosd recover <UID>` to retry recovery or release a reservation interrupted before injection.
 - Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.
 - Default network `flood` to one parallel stream in the API. Timed floods require at least 10 ms. Immediate floods still allow `0` for an unlimited run. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.
 - Validate network downtime before disabling an interface and reject negative network and HTTP delays or jitter. Pressing Ctrl+C during a timed `network down` no longer interrupts the scheduled restoration.

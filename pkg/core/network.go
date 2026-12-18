@@ -21,11 +21,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
-	"github.com/chaos-mesh/chaos-mesh/api/v1alpha1"
 	"github.com/chaos-mesh/chaos-mesh/controllers/podnetworkchaos/netutils"
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
-	"github.com/chaos-mesh/chaos-mesh/pkg/netem"
 	"github.com/pingcap/errors"
 
 	"github.com/chaos-mesh/chaosd/pkg/utils"
@@ -154,7 +153,7 @@ func (n *NetworkCommand) validNetworkBandwidth() error {
 	if n.BandwidthSpec == nil || n.Limit == 0 || n.Buffer == 0 {
 		return errors.New("bandwidth requires a positive limit and buffer")
 	}
-	if rate, err := convertUnitToBytes(n.Rate, true); err != nil || rate == 0 {
+	if rate, err := convertUnitToBytes(n.Rate); err != nil || rate == 0 {
 		return errors.New("bandwidth rate must be positive with a bps, kbps, mbps, gbps or tbps suffix")
 	}
 	// Cobra binds these flags to preallocated zero values.
@@ -216,16 +215,23 @@ func (n *NetworkCommand) validNetworkPartition() error {
 }
 
 func (n *NetworkCommand) validNetworkDNS() error {
-	if !utils.CheckIPs(n.DNSServer) {
-		return errors.Errorf("server addresse %s not valid", n.DNSServer)
+	if !n.NeedApplyDNSServer() && !n.NeedApplyEtcHosts() {
+		return errors.New("specify dns-server or both dns-domain-name and dns-ip")
 	}
 
-	if !utils.CheckIPs(n.DNSIp) {
-		return errors.Errorf("ip addresse %s not valid", n.DNSIp)
+	if n.NeedApplyDNSServer() && net.ParseIP(n.DNSServer) == nil {
+		return errors.New("dns-server must be a single IP address")
 	}
-
-	if (len(n.DNSDomainName) != 0 && len(n.DNSIp) == 0) || (len(n.DNSDomainName) == 0 && len(n.DNSIp) != 0) {
-		return errors.Errorf("DNS host %s must match a DNS ip %s", n.DNSDomainName, n.DNSIp)
+	if (n.DNSDomainName == "") != (n.DNSIp == "") {
+		return errors.New("dns-domain-name and dns-ip must be supplied together")
+	}
+	if n.DNSIp != "" && net.ParseIP(n.DNSIp) == nil {
+		return errors.New("dns-ip must be a single IP address")
+	}
+	for _, r := range n.DNSDomainName {
+		if r == '#' || r == ',' || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return errors.New("dns-domain-name must be a single hostname")
+		}
 	}
 
 	return nil
@@ -328,6 +334,7 @@ func (n *NetworkCommand) IperfDuration() (string, error) {
 }
 
 func (n *NetworkCommand) CompleteDefaults() {
+	n.Kind = NetworkAttack
 	if n.Action != NetworkFloodAction {
 		n.Parallel = 0
 	}
@@ -336,8 +343,6 @@ func (n *NetworkCommand) CompleteDefaults() {
 		n.setDefaultForNetworkDelay()
 	case NetworkLossAction:
 		n.setDefaultForNetworkLoss()
-	case NetworkDNSAction:
-		n.setDefaultForNetworkDNS()
 	case NetworkDuplicateAction:
 		n.setDefaultForNetworkDuplicate()
 	case NetworkCorruptAction:
@@ -370,12 +375,6 @@ func (n *NetworkCommand) setDefaultForNetworkDuplicate() {
 func (n *NetworkCommand) setDefaultForNetworkCorrupt() {
 	if len(n.Correlation) == 0 {
 		n.Correlation = "0"
-	}
-}
-
-func (n *NetworkCommand) setDefaultForNetworkDNS() {
-	if len(n.DNSServer) == 0 {
-		n.DNSServer = "123.123.123.123"
 	}
 }
 
@@ -485,14 +484,7 @@ func (n *NetworkCommand) ToDuplicateNetem() (*pb.Netem, error) {
 
 func (n *NetworkCommand) ToTC(ipset string) (*pb.Tc, error) {
 	if n.Action == NetworkBandwidthAction {
-		tbf, err := netem.FromBandwidth(&v1alpha1.BandwidthSpec{
-			Rate:     n.Rate,
-			Limit:    n.Limit,
-			Buffer:   n.Buffer,
-			Peakrate: n.Peakrate,
-			Minburst: n.Minburst,
-		})
-
+		tbf, err := n.ToTbf()
 		if err != nil {
 			return nil, err
 		}

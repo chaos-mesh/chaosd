@@ -13,7 +13,11 @@
 
 package scheduler
 
-import cron "github.com/robfig/cron/v3"
+import (
+	"sync"
+
+	cron "github.com/robfig/cron/v3"
+)
 
 type CronStore interface {
 	Add(experimentID uint, cronEntryID cron.EntryID)
@@ -21,14 +25,19 @@ type CronStore interface {
 }
 
 type cronStore struct {
+	mu    sync.Mutex
 	entry map[uint]cron.EntryID
 }
 
 func (cs *cronStore) Add(experimentID uint, cronEntryID cron.EntryID) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
 	cs.entry[experimentID] = cronEntryID
 }
 
 func (cs *cronStore) Remove(experimentID uint) cron.EntryID {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
 	entryID := cs.entry[experimentID]
 	delete(cs.entry, experimentID)
 	return entryID

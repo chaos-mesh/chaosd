@@ -36,6 +36,7 @@ import (
 	"github.com/chaos-mesh/chaosd/pkg/server/utils"
 	"github.com/chaos-mesh/chaosd/pkg/store/dbstore"
 	"github.com/chaos-mesh/chaosd/pkg/store/experiment"
+	"github.com/chaos-mesh/chaosd/pkg/store/network"
 )
 
 func newAttackRouter(t *testing.T) (*gin.Engine, core.ExperimentStore) {
@@ -55,9 +56,11 @@ func newAttackTestServer(t *testing.T) (*gin.Engine, *HttpServer) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { sqlDB.Close() })
-	store := experiment.NewStore(&dbstore.DB{DB: db})
-	runs := experiment.NewRunStore(&dbstore.DB{DB: db})
-	chaos := chaosd.NewServer(nil, store, runs, nil, nil, nil, nil, scheduler.NewScheduler(runs, store))
+	storage := &dbstore.DB{DB: db}
+	store := experiment.NewStore(storage)
+	runs := experiment.NewRunStore(storage)
+	chaos := chaosd.NewServer(nil, store, runs, network.NewIPSetRuleStore(storage), network.NewIptablesRuleStore(storage),
+		network.NewTCRuleStore(storage), nil, scheduler.NewScheduler(runs, store))
 	router := gin.New()
 	router.Use(utils.MWHandleErrors())
 	server := NewServer(nil, chaos, store)
@@ -322,6 +325,15 @@ func TestAttackInputRoutes(t *testing.T) {
 	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":"1mbps","limit":1,"buffer":1`
 	write := fmt.Sprintf(`{"action":"write-payload","path":%q,"size":"1M"`, t.TempDir())
 	for _, tc := range []struct{ kind, body string }{
+		{"network", `{"action":"dns","dns-domain-name":"example.test"}`},
+		{"network", `{"action":"dns","dns-ip":"192.0.2.1","dns-server":"192.0.2.2"}`},
+		{"network", `{"action":"dns"}`},
+		{"network", `{"action":"dns","dns-server":"192.0.2.1,192.0.2.2"}`},
+		{"network", `{"action":"dns","dns-server":"192.0.2.0/24"}`},
+		{"network", `{"action":"dns","dns-domain-name":"db.test","dns-ip":"192.0.2.0/24"}`},
+		{"network", `{"action":"dns","dns-domain-name":"db.test other.test","dns-ip":"192.0.2.1"}`},
+		{"network", `{"action":"dns","dns-domain-name":"db.test\nother.test","dns-ip":"192.0.2.1"}`},
+		{"network", `{"action":"dns","dns-domain-name":"db.test#comment","dns-ip":"192.0.2.1"}`},
 		{"network", flood + `,"parallel":0}`},
 		{"network", `{"action":"down","device":"eth0","duration":"abc"}`},
 		{"network", `{"action":"delay","device":"eth0","latency":"-1ms"}`},
@@ -347,6 +359,7 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":-1}`},
 	} {
 		t.Run(tc.kind+"/"+tc.body, func(t *testing.T) {
+			attack.delivered = nil
 			requestAttack(t, router, http.MethodPost, "/api/attack/"+tc.kind, tc.body, http.StatusBadRequest)
 			if attack.delivered != nil {
 				t.Fatalf("invalid input reached dispatch: %+v", attack.delivered)
@@ -359,10 +372,15 @@ func TestAttackInputRoutes(t *testing.T) {
 		requestAttack(t, router, http.MethodPost, "/api/attack/"+kind, body, http.StatusOK)
 		return attack.delivered
 	}
+	if cmd := post("network", `{"action":"dns","dns-domain-name":"example.test","dns-ip":"192.0.2.1"}`).(*core.NetworkCommand); cmd.DNSServer != "" {
+		t.Errorf("hosts mapping also set DNS server %q", cmd.DNSServer)
+	}
 	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 {
 		t.Errorf("parallel = %d", cmd.Parallel)
 	}
-	post("network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"0s"}`)
+	if got := post("network", `{"kind":"stress","action":"delay","device":"eth0","latency":"1s","jitter":"0s"}`).AttackKind(); got != core.NetworkAttack {
+		t.Errorf("network request dispatched as %q", got)
+	}
 	delay := post("http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1.5s"}`).(*core.HTTPAttackConfig)
 	if got := delay.Config.Rules[0].Actions.Delay; got == nil || *got != "1500ms" {
 		t.Errorf("proxy delay = %v", got)
@@ -389,6 +407,36 @@ func TestAttackInputRoutes(t *testing.T) {
 	post("vm", `{"vm-name":"test"}`)
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`)
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","percent":"125%"}`)
+}
+
+func TestNetworkTCDeviceConflict(t *testing.T) {
+	router, store := newAttackRouter(t)
+	exp := &core.Experiment{Uid: uuid.NewString(), Status: core.Success, Kind: core.NetworkAttack, Action: core.NetworkLossAction}
+	if err := store.Set(t.Context(), exp); err != nil {
+		t.Fatal(err)
+	}
+	rule := &core.TCRule{
+		Experiment: exp.Uid, Device: "test1", Type: "NETEM", Protocal: "tcp",
+		TC: `{"loss":{"loss":"1","correlation":"0"}}`,
+	}
+	if err := store.SaveNetwork(t.Context(), exp, &core.NetworkRuleChange{TC: rule}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"action":"delay","device":"test2","latency":"10ms","ip-protocol":"tcp"}`
+	response := requestAttack(t, router, http.MethodPost, "/api/attack/network", body, http.StatusBadRequest)
+	if !strings.Contains(response.Body.String(), "cannot combine filtered traffic control") {
+		t.Fatal(response.Body.String())
+	}
+}
+
+func TestNetworkUIDConflict(t *testing.T) {
+	router, _ := newAttackRouter(t)
+	body := fmt.Sprintf(`{"uid":%q,"action":"delay","device":"test0","latency":"10ms","schedule":"@every 1h","duration":"1m"}`, uuid.NewString())
+	requestAttack(t, router, http.MethodPost, "/api/attack/network", body, http.StatusOK)
+	response := requestAttack(t, router, http.MethodPost, "/api/attack/network", body, http.StatusBadRequest)
+	if !strings.Contains(response.Body.String(), "already in use") {
+		t.Fatal(response.Body.String())
+	}
 }
 
 func TestScheduledFloodRoute(t *testing.T) {

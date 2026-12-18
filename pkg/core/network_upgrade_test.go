@@ -73,32 +73,15 @@ func TestNetworkMergedDurationValues(t *testing.T) {
 	}
 }
 
-func TestLegacyBandwidthRuleOverflow(t *testing.T) {
-	rules := TCRuleList{{
-		Type: pb.Tc_BANDWIDTH.String(),
-		TC:   `{"bandwidth":{"rate":"18014398509481985kbps","limit":10000,"buffer":1000}}`,
-	}}
-	tcs, err := rules.ToTCs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(tcs) != 1 || tcs[0].GetTbf().GetRate() != "1024" {
-		t.Fatalf("expected the original wrapped rate of 1024 bytes per second, got %v", tcs)
-	}
-}
-
-func TestBandwidthRateStringPreservesNumericValue(t *testing.T) {
-	for _, tc := range []struct{ rate, want string }{
-		{"7bps", "7"}, {"2kbps", "2048"}, {"3mbps", "3145728"},
-		{"1gbps", "1073741824"}, {"1tbps", "1099511627776"},
-	} {
-		t.Run(tc.rate, func(t *testing.T) {
-			tbf, err := (&BandwidthSpec{Rate: tc.rate, Limit: 10000, Buffer: 1000}).ToTbf()
+func TestBandwidthRatePreservesUnits(t *testing.T) {
+	for _, rate := range []string{"7bps", "2kbps", "3mbps", "1gbps", "1tbps"} {
+		t.Run(rate, func(t *testing.T) {
+			tbf, err := (&BandwidthSpec{Rate: rate, Limit: 10000, Buffer: 1000}).ToTbf()
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tbf.Rate != tc.want || tbf.Limit != 10000 || tbf.Buffer != 1000 {
-				t.Fatalf("tbf=%v, want rate=%s limit=10000 buffer=1000", tbf, tc.want)
+			if tbf.Rate != rate || tbf.Limit != 10000 || tbf.Buffer != 1000 {
+				t.Fatalf("tbf=%v, want rate=%s limit=10000 buffer=1000", tbf, rate)
 			}
 		})
 	}

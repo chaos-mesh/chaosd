@@ -194,7 +194,7 @@ func NetworkPartitionCommand(dep fx.Option, options *core.NetworkCommand) *cobra
 func NetworkDNSCommand(dep fx.Option, options *core.NetworkCommand) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "dns",
-		Short: "Change DNS servers and optionally override hostname resolution",
+		Short: "Override a hostname, change the DNS server, or both",
 
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.NetworkDNSAction
@@ -203,7 +203,7 @@ func NetworkDNSCommand(dep fx.Option, options *core.NetworkCommand) *cobra.Comma
 		},
 	}
 
-	cmd.Flags().StringVarP(&options.DNSServer, "dns-server", "", "123.123.123.123",
+	cmd.Flags().StringVarP(&options.DNSServer, "dns-server", "", "",
 		"DNS server address in /etc/resolv.conf")
 	cmd.Flags().StringVarP(&options.DNSDomainName, "dns-domain-name", "d", "", "Hostname to override in /etc/hosts; requires --dns-ip")
 	cmd.Flags().StringVarP(&options.DNSIp, "dns-ip", "i", "", "IP address for --dns-domain-name in /etc/hosts")

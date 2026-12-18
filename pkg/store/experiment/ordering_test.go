@@ -41,15 +41,14 @@ func TestExperimentOrderingAndScheduledSearch(t *testing.T) {
 	store := NewStore(&dbstore.DB{DB: db})
 	runs := NewRunStore(&dbstore.DB{DB: db})
 	ctx := context.Background()
+	// The clock moved backwards before the last insert. Lists remain chronological.
 	var newest *core.Experiment
 	for _, sec := range []int64{1, 3, 2} {
 		exp := &core.Experiment{Uid: "same-uid", CreatedAt: time.Unix(sec, 0), Status: core.Scheduled, LaunchMode: core.ServerMode}
 		if err := store.Set(ctx, exp); err != nil {
 			t.Fatal(err)
 		}
-		if sec == 3 {
-			newest = exp
-		}
+		newest = exp
 	}
 	other := &core.Experiment{Uid: "other", CreatedAt: time.Unix(4, 0), Status: core.Success, LaunchMode: core.CommandMode}
 	if err := store.Set(ctx, other); err != nil {
@@ -95,6 +94,10 @@ func TestExperimentOrderingAndScheduledSearch(t *testing.T) {
 		if err := runs.NewRun(ctx, &core.ExperimentRun{UID: time.Unix(sec, 0).String(), ExperimentID: newest.ID, StartAt: time.Unix(sec, 0)}); err != nil {
 			t.Fatal(err)
 		}
+	}
+	latest, err := runs.LatestRun(ctx, newest.ID)
+	if err != nil || latest == nil || latest.StartAt.Unix() != 2 {
+		t.Errorf("latest inserted run = %v, %v", latest, err)
 	}
 	if err := runs.NewRun(ctx, &core.ExperimentRun{UID: "unrelated", ExperimentID: other.ID, StartAt: time.Unix(4, 0)}); err != nil {
 		t.Fatal(err)
