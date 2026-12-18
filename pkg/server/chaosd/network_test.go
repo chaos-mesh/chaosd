@@ -135,19 +135,19 @@ func TestRecoverTCQueryFailure(t *testing.T) {
 
 type recordingDaemon struct {
 	pb.UnimplementedChaosDaemonServer
-	mu      sync.Mutex
-	failTC  int
-	failDNS func() error
-	dns     []*pb.SetDNSServerRequest
-	chains  []*pb.Chain
-	sets    map[string][]string
-	tcs     []*pb.Tc
+	mu     sync.Mutex
+	failTC int
+	setDNS func() error
+	dns    []*pb.SetDNSServerRequest
+	chains []*pb.Chain
+	sets   map[string][]string
+	tcs    []*pb.Tc
 }
 
 func (d *recordingDaemon) SetDNSServer(_ context.Context, req *pb.SetDNSServerRequest) (*emptypb.Empty, error) {
 	d.dns = append(d.dns, req)
-	if d.failDNS != nil {
-		return nil, d.failDNS()
+	if d.setDNS != nil {
+		return nil, d.setDNS()
 	}
 	return &emptypb.Empty{}, nil
 }
@@ -195,11 +195,7 @@ func TestNetworkDNS(t *testing.T) {
 		{"both with former default", true, "123.123.123.123"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			d := &recordingDaemon{}
-			s, _ := openNetworkServer(t, filepath.Join(t.TempDir(), "dns.db"), d)
-			attack := networkAttack{hostsPath: filepath.Join(t.TempDir(), "hosts")}
-			const original = "127.0.0.1 localhost\n"
-			require.NoError(t, os.WriteFile(attack.hostsPath, []byte(original), 0600))
+			s, _, d, hosts := dnsServer(t)
 			cmd := core.NewNetworkCommand()
 			cmd.Action, cmd.DNSServer = core.NetworkDNSAction, tc.server
 			if tc.hosts {
@@ -207,25 +203,29 @@ func TestNetworkDNS(t *testing.T) {
 			}
 			cmd.CompleteDefaults()
 			require.NoError(t, cmd.Validate())
-			uid, err := s.ExecuteAttack(attack, cmd, core.CommandMode)
+			uid, err := s.ExecuteAttack(NetworkAttack, cmd, core.CommandMode)
 			require.NoError(t, err)
-			got, err := os.ReadFile(attack.hostsPath)
+			got, err := os.ReadFile(hosts)
 			require.NoError(t, err)
 			if tc.hosts {
 				require.Contains(t, string(got), "192.0.2.1\texample.test")
 			} else {
-				require.Equal(t, original, string(got))
+				require.Equal(t, originalHosts, string(got))
 			}
-			exp, err := s.expStore.FindByUid(t.Context(), uid)
+			want := originalResolver
+			if tc.server != "" {
+				want = "nameserver " + tc.server + "\n"
+			}
+			requireResolver(t, hosts, want)
+			require.NoError(t, s.RecoverAttack(uid))
+			requireResolver(t, hosts, originalResolver)
+			got, err = os.ReadFile(hosts)
 			require.NoError(t, err)
-			require.NoError(t, attack.Recover(*exp, s.newEnvironment(uid)))
-			got, err = os.ReadFile(attack.hostsPath)
-			require.NoError(t, err)
-			require.Equal(t, original, string(got))
+			require.Equal(t, originalHosts, string(got))
 			if tc.server == "" {
 				require.Len(t, d.dns, 0)
 			} else {
-				require.Equal(t, []*pb.SetDNSServerRequest{{Enable: true, DnsServer: tc.server}, {}}, d.dns)
+				require.Equal(t, []*pb.SetDNSServerRequest{{Enable: true, DnsServer: tc.server}}, d.dns)
 			}
 		})
 	}
@@ -236,23 +236,14 @@ func TestNetworkDNSRollback(t *testing.T) {
 		for _, blockRestore := range []bool{false, true} {
 			name := fmt.Sprintf("scheduled=%t/blocked=%t", scheduled, blockRestore)
 			t.Run(name, func(t *testing.T) {
-				d := &recordingDaemon{}
-				dir := t.TempDir()
-				s, _ := openNetworkServer(t, filepath.Join(dir, "dns.db"), d)
-				hosts := filepath.Join(dir, "hosts")
-				original := []byte("127.0.0.1 localhost\n")
-				require.NoError(t, os.WriteFile(hosts, original, 0600))
-				old := NetworkAttack
-				NetworkAttack = networkAttack{hostsPath: hosts}
-				t.Cleanup(func() { NetworkAttack = old })
-
+				s, _, d, hosts := dnsServer(t)
 				cmd := core.NewNetworkCommand()
 				cmd.Action, cmd.DNSServer = core.NetworkDNSAction, "192.0.2.10"
 				cmd.DNSDomainName, cmd.DNSIp = "example.test", "192.0.2.1"
 				if scheduled {
 					cmd.Schedule, cmd.Duration = "@every 1h", "1m"
 				}
-				d.failDNS = func() error {
+				d.setDNS = func() error {
 					if blockRestore {
 						// Block replacement of the hosts file while leaving the backup intact.
 						require.NoError(t, os.Rename(hosts, hosts+".mapped"))
@@ -284,7 +275,7 @@ func TestNetworkDNSRollback(t *testing.T) {
 				}
 				got, err := os.ReadFile(hosts)
 				require.NoError(t, err)
-				require.Equal(t, original, got)
+				require.Equal(t, originalHosts, string(got))
 				require.NoFileExists(t, hosts+".chaosd."+uid)
 				require.Len(t, d.dns, 1)
 			})

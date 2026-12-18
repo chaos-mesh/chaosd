@@ -17,9 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- Network `dns` maps only the requested hostname and preserves aliases and comments. Supply a hostname and a single IP address, a single DNS server address, or both. Only an explicit `dns-server` changes the resolver, including the former default `123.123.123.123`.
-- DNS experiments can run together when they change separate files. A second change to the same file is rejected until recovery finishes, even if the schedule has been canceled.
-- Starting or recovering network experiments preserves TCP exceptions, rule order, interfaces and bandwidth units. Experiments with UUIDs that share a prefix keep separate IP sets. Chaosd rejects traffic filters that would overwrite each other and stops before replacing rules if legacy chains cannot be matched to their experiment.
+- Network `dns` maps only the requested hostname and preserves aliases, comments, file ownership and permissions. Supply a hostname and a single IP address, a single DNS server address, or both. Only an explicit `dns-server` changes the resolver, including the former default `123.123.123.123`.
+- DNS experiments can run together when they change separate files. Chaosd saves the resolver configuration before each change and keeps conflicting experiments out until recovery finishes.
+- Starting or recovering network experiments preserves TCP exceptions, rule order, interfaces and bandwidth units. Experiments with UUIDs that share a prefix keep separate IP sets. The API returns HTTP 400 for conflicting traffic filters. Chaosd stops before replacing rules if legacy chains cannot be matched to their experiment.
 - The CLI, HTTP service and scheduled jobs serialize network changes. The network API ignores conflicting `kind` values. Chaosd rejects reuse of an active network UID and finds the current experiment even after a clock rollback.
 - Chaosd attempts to roll back failed network changes and stops future runs if scheduled recovery fails. Use `chaosd recover <UID>` to retry recovery or release a reservation interrupted before injection.
 - Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.

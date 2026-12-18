@@ -90,6 +90,8 @@ type Experiment struct {
 	// NetworkRun identifies the scheduled run that owns the host changes.
 	NetworkPending bool   `json:"-"`
 	NetworkRun     string `json:"-"`
+	// ResolverOriginal is NULL for experiments created before resolver snapshots.
+	ResolverOriginal []byte `json:"-"`
 
 	cachedRequestCommand AttackConfig
 }

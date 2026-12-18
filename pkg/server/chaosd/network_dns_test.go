@@ -25,7 +25,10 @@ import (
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
 
-const originalHosts = "127.0.0.1 localhost\n"
+const (
+	originalHosts    = "127.0.0.1 localhost\n"
+	originalResolver = "nameserver 192.0.2.1\n"
+)
 
 func dnsServer(t *testing.T) (*Server, *gorm.DB, *recordingDaemon, string) {
 	t.Helper()
@@ -34,10 +37,26 @@ func dnsServer(t *testing.T) (*Server, *gorm.DB, *recordingDaemon, string) {
 	s, db := openNetworkServer(t, filepath.Join(dir, "dns.db"), d)
 	hosts := filepath.Join(dir, "hosts")
 	require.NoError(t, os.WriteFile(hosts, []byte(originalHosts), 0644))
+	resolver := filepath.Join(dir, "resolv.conf")
+	require.NoError(t, os.WriteFile(resolver, []byte(originalResolver), 0600))
+	d.setDNS = func() error {
+		req := d.dns[len(d.dns)-1]
+		if !req.Enable {
+			return errors.New("unexpected legacy resolver restore")
+		}
+		return os.WriteFile(resolver, []byte("nameserver "+req.DnsServer+"\n"), 0600)
+	}
 	old := NetworkAttack
 	NetworkAttack = networkAttack{hostsPath: hosts}
 	t.Cleanup(func() { NetworkAttack = old })
 	return s, db, d, hosts
+}
+
+func requireResolver(t *testing.T, hosts, want string) {
+	t.Helper()
+	got, err := os.ReadFile(filepath.Join(filepath.Dir(hosts), "resolv.conf"))
+	require.NoError(t, err)
+	require.Equal(t, want, string(got))
 }
 
 func dnsCommand(domain, resolver string) *core.NetworkCommand {
@@ -78,11 +97,11 @@ func TestNetworkDNSOwners(t *testing.T) {
 	data, err := os.ReadFile(hosts)
 	require.NoError(t, err)
 	require.Equal(t, originalHosts, string(data))
-	require.Len(t, d.dns, 2)
+	requireResolver(t, hosts, originalResolver)
 }
 
 func TestNetworkDNSCancelDuringRun(t *testing.T) {
-	s, _, d, _ := dnsServer(t)
+	s, _, d, hosts := dnsServer(t)
 	cmd := dnsCommand("", "192.0.2.53")
 	cmd.Schedule, cmd.Duration = "@every 1h", "1h"
 	uid, err := s.ExecuteAttack(NetworkAttack, cmd, core.ServerMode)
@@ -108,21 +127,21 @@ func TestNetworkDNSCancelDuringRun(t *testing.T) {
 	_, err = s.ExecuteAttack(NetworkAttack, b, core.ServerMode)
 	require.NoError(t, err)
 	require.NoError(t, funcs.Recover())
-	require.Len(t, d.dns, 3)
-	require.Equal(t, b.DNSServer, d.dns[2].DnsServer)
+	requireResolver(t, hosts, "nameserver 192.0.2.54\n")
 }
 
 func TestNetworkDNSRetry(t *testing.T) {
 	for _, scheduled := range []bool{false, true} {
 		s, db, d, hosts := dnsServer(t)
 		cmd := dnsCommand("example.test", "192.0.2.53")
+		resolver := filepath.Join(filepath.Dir(hosts), "resolv.conf")
 		if scheduled {
 			cmd.Schedule, cmd.Duration = "@every 1h", "1ms"
-			d.failDNS = func() error {
-				if !d.dns[len(d.dns)-1].Enable {
-					return errors.New("resolver recovery failed")
-				}
-				return nil
+			updateResolver := d.setDNS
+			d.setDNS = func() error {
+				require.NoError(t, updateResolver())
+				require.NoError(t, os.Rename(resolver, resolver+".active"))
+				return os.Mkdir(resolver, 0700)
 			}
 		}
 		uid, err := s.ExecuteAttack(NetworkAttack, cmd, core.ServerMode)
@@ -130,7 +149,10 @@ func TestNetworkDNSRetry(t *testing.T) {
 		if scheduled {
 			s.Cron.Entries()[0].Job.Run()
 			require.Empty(t, s.Cron.Entries())
-			d.failDNS = nil
+			_, err = s.ExecuteAttack(NetworkAttack, dnsCommand("", "192.0.2.54"), core.ServerMode)
+			require.ErrorContains(t, err, "in use")
+			require.NoError(t, os.Remove(resolver))
+			require.NoError(t, os.Rename(resolver+".active", resolver))
 		} else {
 			require.NoError(t, db.Exec("PRAGMA query_only=ON").Error)
 			require.Error(t, s.RecoverAttack(uid))
@@ -142,7 +164,7 @@ func TestNetworkDNSRetry(t *testing.T) {
 		data, err := os.ReadFile(hosts)
 		require.NoError(t, err)
 		require.Equal(t, originalHosts, string(data))
-		require.False(t, d.dns[len(d.dns)-1].Enable)
+		requireResolver(t, hosts, originalResolver)
 	}
 }
 
@@ -167,9 +189,7 @@ func TestNetworkDNSStatusWrite(t *testing.T) {
 			require.ErrorContains(t, err, "write denied")
 			require.Empty(t, s.Cron.Entries())
 			if tc.name == "success" {
-				require.Len(t, d.dns, 2)
-				require.True(t, d.dns[0].Enable)
-				require.False(t, d.dns[1].Enable)
+				require.Len(t, d.dns, 1)
 			} else {
 				require.Empty(t, d.dns)
 			}
@@ -177,6 +197,7 @@ func TestNetworkDNSStatusWrite(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, originalHosts, string(data))
 			require.NoFileExists(t, hosts+".chaosd."+uid)
+			requireResolver(t, hosts, originalResolver)
 		})
 	}
 }
@@ -193,8 +214,9 @@ func TestNetworkDNSResolverUpdateFailure(t *testing.T) {
 			target := filepath.Join(dir, "resolver-target")
 			resolver := filepath.Join(dir, "resolv.conf")
 			require.NoError(t, os.WriteFile(target, []byte(original), 0600))
+			require.NoError(t, os.Remove(resolver))
 			require.NoError(t, os.Symlink(target, resolver))
-			d.failDNS = func() error {
+			d.setDNS = func() error {
 				require.NoError(t, os.WriteFile(resolver, []byte(tc.after), 0600))
 				return errors.New("resolver update failed")
 			}
@@ -211,13 +233,28 @@ func TestNetworkDNSResolverUpdateFailure(t *testing.T) {
 	}
 }
 
+func TestNetworkDNSResolverConflict(t *testing.T) {
+	s, _, _, hosts := dnsServer(t)
+	uid, err := s.ExecuteAttack(NetworkAttack, dnsCommand("", "192.0.2.53"), core.ServerMode)
+	require.NoError(t, err)
+	path := filepath.Join(filepath.Dir(hosts), "resolv.conf")
+	const applied = "nameserver 192.0.2.53\n"
+	const edited = applied + "search corp\n"
+	require.NoError(t, os.WriteFile(path, []byte(edited), 0600))
+	require.Error(t, s.RecoverAttack(uid))
+	requireResolver(t, hosts, edited)
+
+	require.NoError(t, os.WriteFile(path, []byte(applied), 0600))
+	require.NoError(t, s.RecoverAttack(uid))
+	requireResolver(t, hosts, originalResolver)
+}
+
 func TestNetworkDNSResolverRetryAfterStatusFailure(t *testing.T) {
 	s, db, d, hosts := dnsServer(t)
 	dir := filepath.Dir(hosts)
 	resolver := filepath.Join(dir, "resolv.conf")
-	require.NoError(t, os.WriteFile(resolver, []byte("nameserver 192.0.2.1\n"), 0600))
 	require.NoError(t, os.WriteFile(resolver+".chaos.bak", []byte("nameserver 192.0.2.2\n"), 0600))
-	d.failDNS = func() error {
+	d.setDNS = func() error {
 		if d.dns[len(d.dns)-1].Enable {
 			return errors.New("update failed before writing")
 		}

@@ -14,6 +14,7 @@
 package chaosd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -79,10 +80,16 @@ func (n networkAttack) applyDNS(cmd *core.NetworkCommand, env Environment) error
 		return err
 	}
 
+	if cmd.NeedApplyDNSServer() {
+		exp.ResolverOriginal, err = os.ReadFile(n.resolverPath())
+		if err != nil {
+			return err
+		}
+	}
 	// Keep the original in place until both the backup and recovery intent exist.
 	backup := n.hostsPath + ".chaosd." + exp.Uid
 	if cmd.NeedApplyEtcHosts() {
-		if err := os.Link(n.hostsPath, backup); err != nil {
+		if err := linkHosts(n.hostsPath, backup); err != nil {
 			return err
 		}
 	}
@@ -95,14 +102,14 @@ func (n networkAttack) applyDNS(cmd *core.NetworkCommand, env Environment) error
 		return err
 	}
 
-	hostsChanged, resolverChanged := false, false
+	hostsChanged := false
 	if cmd.NeedApplyEtcHosts() {
 		err = n.writeHosts(cmd, backup)
 		hostsChanged = err == nil
 	}
-	if err == nil && cmd.NeedApplyDNSServer() {
+	resolverAttempted := err == nil && cmd.NeedApplyDNSServer()
+	if resolverAttempted {
 		err = s.updateDNSServer(cmd)
-		resolverChanged = err == nil
 	}
 	if err == nil {
 		exp.NetworkPending = false
@@ -115,22 +122,26 @@ func (n networkAttack) applyDNS(cmd *core.NetworkCommand, env Environment) error
 		}
 	}
 
-	// Compensate only completed steps. A retry must never restore a resolver
-	// that this experiment did not change.
-	undo := *cmd
-	if !resolverChanged {
-		undo.DNSServer = ""
+	var resolverErr, hostsErr error
+	if resolverAttempted {
+		// The daemon can fail after truncating or writing resolv.conf.
+		resolverErr = n.restoreResolver(s, cmd, exp.ResolverOriginal)
 	}
-	var rollbackErr error
-	if hostsChanged || resolverChanged {
-		rollbackErr = n.restoreDNSFiles(s, &undo, backup)
+	if hostsChanged {
+		hostsErr = n.restoreHosts(backup)
 	}
+	rollbackErr := errors.Join(resolverErr, hostsErr)
 	exp.NetworkPending = rollbackErr != nil
 	if rollbackErr != nil {
-		exp.RecoverCommand = undo.RecoverData()
+		if resolverErr == nil && cmd.NeedApplyDNSServer() {
+			remaining := *cmd
+			remaining.DNSServer = ""
+			exp.RecoverCommand = remaining.RecoverData()
+		}
 		err = errors.Join(err, fmt.Errorf("DNS rollback failed (%w), retry recovery with UID %s", rollbackErr, exp.Uid))
 	} else {
 		exp.NetworkRun = ""
+		exp.ResolverOriginal = nil
 	}
 	if env.runUID == "" || rollbackErr != nil {
 		exp.Status, exp.Message = core.Error, err.Error()
@@ -163,7 +174,7 @@ func (n networkAttack) writeHosts(cmd *core.NetworkCommand, backup string) error
 	}
 	defer os.Remove(f.Name())
 	if _, err = f.Write(mapHosts(content, cmd.DNSDomainName, cmd.DNSIp)); err == nil {
-		err = f.Chmod(info.Mode().Perm())
+		err = setHostsPermissions(f, info)
 	}
 	if err == nil {
 		err = f.Sync()
@@ -174,23 +185,62 @@ func (n networkAttack) writeHosts(cmd *core.NetworkCommand, backup string) error
 	return os.Rename(f.Name(), n.hostsPath)
 }
 
-func (n networkAttack) restoreDNSFiles(s *Server, cmd *core.NetworkCommand, backup string) error {
-	if cmd.NeedApplyEtcHosts() {
-		// Restore through a second link. Even if the next step or SQLite
-		// fails, the original backup remains available to retry.
-		tmp := backup + ".restore"
-		if err := os.Link(backup, tmp); err != nil {
-			return err
-		}
-		defer os.Remove(tmp)
-		if err := os.Rename(tmp, n.hostsPath); err != nil {
-			return err
-		}
+func (n networkAttack) restoreHosts(backup string) error {
+	tmp := backup + ".restore"
+	if err := linkHosts(backup, tmp); err != nil {
+		return err
 	}
-	if cmd.NeedApplyDNSServer() {
+	defer os.Remove(tmp)
+	return os.Rename(tmp, n.hostsPath)
+}
+
+func (n networkAttack) resolverPath() string {
+	return filepath.Join(filepath.Dir(n.hostsPath), "resolv.conf")
+}
+
+func (n networkAttack) restoreResolver(s *Server, cmd *core.NetworkCommand, original []byte) error {
+	if original == nil {
 		return s.recoverDNSServer(cmd)
 	}
-	return nil
+	path := n.resolverPath()
+	current, err := os.ReadFile(path)
+	if err != nil || bytes.Equal(current, original) {
+		return err
+	}
+
+	// The daemon replaces every line containing "nameserver" and copies the
+	// result in place. An interrupted update or restoration can leave a prefix
+	// of either file. Leave unrelated resolver changes alone on retry.
+	injected := []byte("nameserver " + cmd.DNSServer)
+	lines := bytes.Split(original, []byte("\n"))
+	for i, line := range lines {
+		if bytes.Contains(line, []byte("nameserver")) {
+			lines[i] = injected
+		}
+	}
+	if !bytes.HasPrefix(bytes.Join(lines, []byte("\n")), current) && !bytes.HasPrefix(original, current) {
+		for line := range bytes.SplitSeq(current, []byte("\n")) {
+			fields := bytes.Fields(line)
+			if len(fields) >= 2 && string(fields[0]) == "nameserver" && string(fields[1]) == cmd.DNSServer {
+				return fmt.Errorf("%s was edited and still contains the injected server %s", path, cmd.DNSServer)
+			}
+		}
+		return nil
+	}
+
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(original)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	got, err := os.ReadFile(path)
+	if err == nil && !bytes.Equal(got, original) {
+		return fmt.Errorf("resolver %s changed during recovery", path)
+	}
+	return err
 }
 
 func (n networkAttack) restoreDNS(s *Server, exp *core.Experiment) error {
@@ -199,11 +249,19 @@ func (n networkAttack) restoreDNS(s *Server, exp *core.Experiment) error {
 		return err
 	}
 	backup := n.hostsPath + ".chaosd." + exp.Uid
-	if err := n.restoreDNSFiles(s, cmd, backup); err != nil {
-		return err
+	if cmd.NeedApplyEtcHosts() {
+		if err := n.restoreHosts(backup); err != nil {
+			return err
+		}
+	}
+	if cmd.NeedApplyDNSServer() {
+		if err := n.restoreResolver(s, cmd, exp.ResolverOriginal); err != nil {
+			return err
+		}
 	}
 	done := *exp
 	done.NetworkPending, done.NetworkRun, done.Message = false, "", ""
+	done.ResolverOriginal = nil
 	if done.Status != core.Scheduled {
 		done.Status = core.Destroyed
 	}

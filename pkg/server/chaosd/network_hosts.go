@@ -16,8 +16,10 @@ package chaosd
 import (
 	"bytes"
 	"net"
+	"os"
 	"slices"
 	"strings"
+	"syscall"
 )
 
 // mapHosts removes the requested name from every address before adding its
@@ -49,4 +51,25 @@ func mapHosts(content []byte, domain, ip string) []byte {
 	}
 	out.WriteString(ip + "\t" + domain + "\n")
 	return out.Bytes()
+}
+
+func linkHosts(source, dest string) error {
+	err := os.Link(source, dest)
+	if !os.IsExist(err) {
+		return err
+	}
+	original, srcErr := os.Lstat(source)
+	existing, dstErr := os.Lstat(dest)
+	if srcErr == nil && dstErr == nil && os.SameFile(original, existing) {
+		return nil
+	}
+	return err
+}
+
+func setHostsPermissions(f *os.File, original os.FileInfo) error {
+	stat := original.Sys().(*syscall.Stat_t)
+	if err := f.Chown(int(stat.Uid), int(stat.Gid)); err != nil {
+		return err
+	}
+	return f.Chmod(original.Mode().Perm())
 }

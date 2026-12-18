@@ -235,7 +235,7 @@ func (s *Server) applyNetworkRules(attack *core.NetworkCommand, env Environment)
 		after.tcs = append(after.tcs, newTC)
 	}
 	if err := validateTCDevices(after.tcs); err != nil {
-		return err
+		return core.ErrAttackConfigValidation.WrapWithNoMessage(err)
 	}
 	if newTC != nil && hasTCFilter(newTC) && len(before.tcs) > 0 {
 		sets, err := s.ipsetRule.List(context.Background())

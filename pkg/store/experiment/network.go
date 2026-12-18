@@ -45,7 +45,7 @@ func (e *experimentStore) SaveNetwork(ctx context.Context, exp *core.Experiment,
 		fields := []string{"Status", "Message", "NetworkPending", "NetworkRun"}
 		if exp.Action == core.NetworkDNSAction {
 			// A partial injection may leave only the hosts mapping to restore.
-			fields = append(fields, "RecoverCommand")
+			fields = append(fields, "RecoverCommand", "ResolverOriginal")
 		}
 		result := tx.Model(exp).Select(fields).Updates(exp)
 		if result.Error != nil {
