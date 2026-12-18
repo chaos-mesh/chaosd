@@ -185,6 +185,22 @@ func TestScheduledRunFreshKafkaConfig(t *testing.T) {
 	}
 }
 
+func TestExecuteAttackInvalidUID(t *testing.T) {
+	server := newRunTestServer(t)
+	options := core.NewStressCommand()
+	options.Action, options.UID = core.StressCPUAction, "not-a-uuid"
+	attack := runTestAttack{attack: func(core.AttackConfig, Environment) error {
+		t.Fatal("invalid UID reached the attack")
+		return nil
+	}}
+	if _, err := server.ExecuteAttack(attack, options, core.CommandMode); err == nil {
+		t.Fatal("expected a validation error")
+	}
+	if records, err := server.expStore.List(t.Context()); err != nil || len(records) != 0 {
+		t.Fatalf("unexpected records %v, err=%v", records, err)
+	}
+}
+
 func TestImmediateAttackKeepsRecoveryData(t *testing.T) {
 	server := newRunTestServer(t)
 	options := core.NewStressCommand()

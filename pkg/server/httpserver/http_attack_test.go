@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
@@ -31,6 +32,7 @@ import (
 
 func TestHTTPAttackRoute(t *testing.T) {
 	router, store := newAttackRouter(t)
+	uid := uuid.NewString()
 	var requests int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		atomic.AddInt32(&requests, 1)
@@ -47,7 +49,7 @@ func TestHTTPAttackRoute(t *testing.T) {
 		{"zero count", `{"action":"request","url":"http://localhost","count":0}`, http.StatusBadRequest},
 		{"negative count", `{"action":"request","url":"http://localhost","count":-1}`, http.StatusBadRequest},
 		{"zero scheduled duration", fmt.Sprintf(`{"action":"request","url":%q,"count":1,"schedule":"@every 1h","duration":"0s"}`, target.URL), http.StatusBadRequest},
-		{"request", fmt.Sprintf(`{"action":"request","url":%q,"count":1,"uid":"http-test"}`, target.URL), http.StatusOK},
+		{"request", fmt.Sprintf(`{"action":"request","url":%q,"count":1,"uid":%q}`, target.URL, uid), http.StatusOK},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/attack/http", strings.NewReader(tc.body))
@@ -62,7 +64,7 @@ func TestHTTPAttackRoute(t *testing.T) {
 				if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
 					t.Fatal(err)
 				}
-				if body.UID != "http-test" {
+				if body.UID != uid {
 					t.Fatalf("UID = %q", body.UID)
 				}
 			}
@@ -84,11 +86,12 @@ func TestHTTPAttackRoute(t *testing.T) {
 }
 
 func TestScheduledHTTPRequest(t *testing.T) {
-	for _, tc := range []struct{ uid, durationField, status string }{
+	for _, tc := range []struct{ name, durationField, status string }{
 		{"scheduled-count", "", core.RunSuccess},
 		{"scheduled-timed", `,"duration":"1ms"`, core.RunRecovered},
 	} {
-		t.Run(tc.uid, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			uid := uuid.NewString()
 			router, server := newAttackTestServer(t)
 			var gets atomic.Int32
 			target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -97,14 +100,14 @@ func TestScheduledHTTPRequest(t *testing.T) {
 				}
 			}))
 			defer target.Close()
-			body := fmt.Sprintf(`{"uid":%q,"action":"request","url":%q,"count":2,"schedule":"@every 1h"%s}`, tc.uid, target.URL, tc.durationField)
+			body := fmt.Sprintf(`{"uid":%q,"action":"request","url":%q,"count":2,"schedule":"@every 1h"%s}`, uid, target.URL, tc.durationField)
 			requestAttack(t, router, http.MethodPost, "/api/attack/http", body, http.StatusOK)
 			require.Zero(t, gets.Load())
 			entries := server.chaos.Cron.Entries()
 			require.Len(t, entries, 1)
 			entries[0].Job.Run()
 			require.Equal(t, int32(2), gets.Load())
-			history, err := server.chaos.ExpRun.ListByExperimentUID(t.Context(), tc.uid)
+			history, err := server.chaos.ExpRun.ListByExperimentUID(t.Context(), uid)
 			require.NoError(t, err)
 			require.Len(t, history, 1)
 			require.Equal(t, tc.status, history[0].Status, history[0].Message)

@@ -84,6 +84,9 @@ target_pid=$!
 sudo chaosd attack process stop --process "$target_pid"
 ```
 
+Chaosd generates a UUID for each new experiment by default.
+To supply your own UUID, use `--uid` in the CLI or the `uid` field in an HTTP creation request.
+
 Copy the printed experiment UID and replace `<UID>` below with that value.
 
 ```bash
