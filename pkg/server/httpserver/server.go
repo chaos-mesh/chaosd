@@ -15,7 +15,6 @@
 package httpserver
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -123,27 +122,15 @@ func (s *HttpServer) systemHandler(engine *gin.Engine) {
 }
 
 func bindAttack(c *gin.Context, attack interface{ GetUID() string }) bool {
-	if err := c.ShouldBindBodyWithJSON(attack); err != nil {
+	if err := c.ShouldBindJSON(attack); err != nil {
 		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
 		return false
 	}
-	// A string field alone cannot distinguish omission from "" or null.
-	// Keep the stored configuration unchanged for recovery of older attacks.
-	if attack.GetUID() == "" {
-		var input struct {
-			UID json.RawMessage `json:"uid"`
-		}
-		if err := c.ShouldBindBodyWithJSON(&input); err != nil {
-			_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
+	if uid := attack.GetUID(); uid != "" {
+		if err := core.ValidateExperimentUID(uid); err != nil {
+			handleError(c, err)
 			return false
 		}
-		if input.UID == nil {
-			return true
-		}
-	}
-	if err := core.ValidateExperimentUID(attack.GetUID()); err != nil {
-		handleError(c, err)
-		return false
 	}
 	return true
 }

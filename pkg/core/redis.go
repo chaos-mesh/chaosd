@@ -15,7 +15,7 @@ package core
 
 import (
 	"encoding/json"
-	"math/big"
+	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -64,11 +64,7 @@ func (r *RedisCommand) Validate() error {
 	}
 	switch r.Action {
 	case RedisSentinelRestartAction, RedisSentinelStopAction:
-		if err := validateConfigFile(r.Conf, "conf", os.O_RDWR); err != nil {
-			return err
-		}
-		// Sentinel rewrites the configured path, even after a restart without FLUSHCONFIG.
-		return validateConfigDirectory(r.Conf, "Sentinel")
+		return validateConfigFile(r.Conf, "conf", os.O_RDWR)
 	case RedisCachePenetrationAction:
 		if r.RequestNum <= 0 {
 			return errors.New("request-num must be positive")
@@ -98,15 +94,11 @@ func (r *RedisCommand) Validate() error {
 }
 
 // Redis scales the current limit, so a percentage above 100 can raise it.
-func (r *RedisCommand) cachePercentage() (*big.Rat, error) {
+func (r *RedisCommand) cachePercentage() (float64, error) {
 	number, ok := strings.CutSuffix(r.Percent, "%")
-	// Keep the original numeric syntax. Rat alone also accepts fractions like "1/2".
-	if n, err := strconv.ParseFloat(number, 64); !ok || err != nil || n <= 0 {
-		return nil, errors.New("expected a positive percentage such as 50% or 125%")
-	}
-	percent, ok := new(big.Rat).SetString(number)
-	if !ok {
-		return nil, errors.New("expected a finite percentage")
+	percent, err := strconv.ParseFloat(number, 64)
+	if !ok || err != nil || !(percent > 0) || math.IsInf(percent, 0) {
+		return 0, errors.New("expected a positive percentage such as 50% or 125%")
 	}
 	return percent, nil
 }
@@ -120,17 +112,15 @@ func (r *RedisCommand) CacheLimit() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	current, err := strconv.ParseInt(r.OriginCacheSize, 10, 64)
+	current, err := strconv.ParseFloat(r.OriginCacheSize, 64)
 	if err != nil {
 		return "", err
 	}
-	// Keep the exact ratio until the final division into whole bytes.
-	size := percent.Mul(percent, big.NewRat(current, 100))
-	bytes := new(big.Int).Quo(size.Num(), size.Denom())
-	if !bytes.IsInt64() {
+	size := math.Floor(current * percent / 100.0)
+	if math.IsInf(size, 0) || size > float64(math.MaxInt64) {
 		return "", errors.New("Redis cache limit exceeds the supported byte range")
 	}
-	return bytes.String(), nil
+	return strconv.FormatInt(int64(size), 10), nil
 }
 
 func (r RedisCommand) RecoverData() string {

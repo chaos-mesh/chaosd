@@ -36,118 +36,22 @@ type Scheduler struct {
 	expRunStore core.ExperimentRunStore
 	cronStore   CronStore
 }
+
 type CronJob struct {
 	// immutable fields
-	scheduler   *Scheduler
-	experiment  *core.Experiment
-	attackFunc  func() error
-	recoverFunc func() error
-	prepareRun  func(*core.ExperimentRun, func(string) error) (RunFuncs, error)
+	scheduler  *Scheduler
+	experiment *core.Experiment
+	prepareRun func(*core.ExperimentRun, func(string) error) (RunFuncs, error)
 
-	// mutable fields protected by sync.Locker
+	// mutable fields protected by lock
 	waitForRecovery bool
 	lock            sync.Mutex
-}
-
-func hasCronDurationExceeded(startedAt time.Time, duration time.Duration) bool {
-	return time.Until(startedAt.Add(duration)).Milliseconds() < 0
-}
-
-func (cj *CronJob) RecoverRun(expRun *core.ExperimentRun) {
-	defer cj.setWaitForRecovery(false)
-	log.Info("recovering attack on exp run", zap.String("expRunUID", expRun.UID))
-	if err := cj.recoverFunc(); err != nil {
-		log.Warn("recovery failed", zap.Error(err))
-	} else {
-		if err := cj.scheduler.expRunStore.Update(context.Background(), expRun.UID, core.RunRecovered, ""); err != nil {
-			log.Error("failed to update in DB", zap.Error(err))
-		}
-	}
-}
-
-func (cj *CronJob) assertNoRecovery() bool {
-	cj.lock.Lock()
-	waitingForRecovery := cj.waitForRecovery
-	cj.lock.Unlock()
-	return !waitingForRecovery
 }
 
 func (cj *CronJob) setWaitForRecovery(waitForRecovery bool) {
 	cj.lock.Lock()
 	cj.waitForRecovery = waitForRecovery
 	cj.lock.Unlock()
-}
-
-// Run implements cron.Job interface, used when scheduling cron jobs
-func (cj *CronJob) Run() {
-	if cj.prepareRun != nil {
-		cj.runWithSnapshot()
-		return
-	}
-	if !cj.assertNoRecovery() {
-		log.Info("skipping scheduled execution of attack since recovery in progress", zap.String("expId", cj.experiment.Uid))
-		return
-	}
-
-	var newRun *core.ExperimentRun
-	var recoverTimer *time.Timer
-	defer func() {
-		var updErr error
-		if panicRec := recover(); panicRec != nil {
-			var panicErr error
-			if panicErr, _ = panicRec.(error); panicErr == nil {
-				panicErr = perr.New(panicRec.(string))
-			}
-			log.Error("scheduled run errored", zap.String("expId", cj.experiment.Uid), zap.Error(panicErr))
-			if newRun != nil {
-				updErr = cj.scheduler.expRunStore.Update(context.Background(), newRun.UID, core.RunFailed, panicErr.Error())
-				if recoverTimer != nil {
-					cj.setWaitForRecovery(false)
-					recoverTimer.Stop()
-				}
-			} else {
-				// cannot even create a new run, maybe due to config error
-				// so better to set ERROR on the experiment and remove from scheduler
-				_ = cj.scheduler.Remove(cj.experiment.ID)
-				updErr = cj.scheduler.expStore.Update(context.Background(), cj.experiment.Uid, core.Error, "", cj.experiment.RecoverCommand)
-			}
-		} else {
-			log.Info("scheduled run success", zap.String("expId", cj.experiment.Uid))
-			if newRun != nil {
-				updErr = cj.scheduler.expRunStore.Update(context.Background(), newRun.UID, core.RunSuccess, "")
-			}
-		}
-		if updErr != nil {
-			log.Error("failed to update in DB", zap.Error(updErr))
-		}
-	}()
-
-	log.Info("Started new run", zap.String("expId", cj.experiment.Uid))
-	cfg, err := cj.experiment.GetRequestCommand()
-	if err != nil {
-		panic(perr.WithStack(err))
-	}
-	cronDuration, err := cfg.ScheduleDuration()
-	if err != nil {
-		panic(perr.WithStack(err))
-	}
-
-	newRun = cj.experiment.NewRun()
-	if err = cj.scheduler.expRunStore.NewRun(context.Background(), newRun); err != nil {
-		panic(perr.WithStack(err))
-	}
-
-	if cronDuration != nil {
-		cj.setWaitForRecovery(true)
-		recoverTimer = time.AfterFunc(*cronDuration, func() {
-			cj.RecoverRun(newRun)
-		})
-	}
-
-	log.Info("executing attack on new exp run", zap.String("expRunUID", newRun.UID))
-	if err = cj.attackFunc(); err != nil {
-		panic(perr.WithMessage(err, "attack failed"))
-	}
 }
 
 type RunFuncs struct {
@@ -159,8 +63,6 @@ type scheduledRun struct {
 	run           *core.ExperimentRun
 	store         core.ExperimentRunStore
 	recoveryStore core.RunRecoveryStore
-	kind          string
-	action        string
 	ready         chan struct{}
 	publishOnce   sync.Once
 	snapshotErr   error
@@ -178,17 +80,11 @@ func runSafely(fn func() error) (err error) {
 func (r *scheduledRun) publish(data string) error {
 	r.publishOnce.Do(func() {
 		defer close(r.ready)
-		r.snapshotErr = runSafely(func() error {
-			config, err := core.DecodeAttackConfig(r.kind, data)
-			if err != nil {
-				return perr.Wrap(err, "invalid run recovery command")
-			}
-			if config.String() != r.action {
-				return perr.New("run recovery command action does not match experiment")
-			}
-			r.run.RecoverCommand = data
-			return r.recoveryStore.SaveRecovery(context.Background(), r.run.UID, data)
-		})
+		if data == "" {
+			return
+		}
+		r.run.RecoverCommand = data
+		r.snapshotErr = r.recoveryStore.SaveRecovery(context.Background(), r.run.UID, data)
 	})
 	return r.snapshotErr
 }
@@ -217,7 +113,8 @@ func (r *scheduledRun) record(status string, err error) {
 	}
 }
 
-func (cj *CronJob) runWithSnapshot() {
+// Run implements cron.Job interface, used when scheduling cron jobs.
+func (cj *CronJob) Run() {
 	cj.lock.Lock()
 	if cj.waitForRecovery {
 		cj.lock.Unlock()
@@ -238,9 +135,10 @@ func (cj *CronJob) runWithSnapshot() {
 		return
 	}
 	r := &scheduledRun{
-		run: cj.experiment.NewRun(), store: cj.scheduler.expRunStore,
+		run:           cj.experiment.NewRun(),
+		store:         cj.scheduler.expRunStore,
 		recoveryStore: cj.scheduler.expRunStore.(core.RunRecoveryStore),
-		kind:          cj.experiment.Kind, action: cj.experiment.Action, ready: make(chan struct{}),
+		ready:         make(chan struct{}),
 	}
 	if err := r.store.NewRun(context.Background(), r.run); err != nil {
 		log.Error("failed to create experiment run", zap.Error(err))
@@ -296,43 +194,18 @@ func NewScheduler(expRunStore core.ExperimentRunStore, expStore core.ExperimentS
 	}
 }
 
-func (scheduler *Scheduler) Schedule(
-	exp *core.Experiment, spec string, attackFunc func() error, recoverFunc func() error) error {
-	cj := CronJob{
-		scheduler:   scheduler,
-		experiment:  exp,
-		attackFunc:  attackFunc,
-		recoverFunc: recoverFunc,
-	}
-	entryID, err := scheduler.AddJob(spec, &cj)
-	if err != nil {
-		return err
-	}
-	scheduler.cronStore.Add(exp.ID, entryID)
-	defer func() {
-		log.Info("Scheduled new attack cron", zap.String("expUid", exp.Uid), zap.String("cron", spec))
-	}()
-	return nil
-}
-
 // ScheduleRuns binds a fresh attack and recovery pair to each persisted run.
 func (scheduler *Scheduler) ScheduleRuns(exp *core.Experiment, spec string,
 	prepare func(*core.ExperimentRun, func(string) error) (RunFuncs, error)) error {
 	if _, ok := scheduler.expRunStore.(core.RunRecoveryStore); !ok {
 		return perr.New("experiment run store does not support recovery snapshots")
 	}
-	if exp == nil {
-		return perr.New("scheduled experiment is nil")
-	}
-	if prepare == nil {
-		return perr.New("scheduled run factory is nil")
+	if exp == nil || prepare == nil {
+		return perr.New("scheduled experiment and run factory are required")
 	}
 	config, err := core.DecodeAttackConfig(exp.Kind, exp.RecoverCommand)
 	if err != nil {
 		return perr.Wrap(err, "invalid scheduled experiment")
-	}
-	if config.String() != exp.Action {
-		return perr.New("scheduled experiment action does not match recovery command")
 	}
 	if _, err := config.ScheduleDuration(); err != nil {
 		return perr.Wrap(err, "invalid scheduled duration")

@@ -125,12 +125,6 @@ func (redisAttack) Recover(exp core.Experiment, env Environment) error {
 }
 
 func (s *Server) shutdownSentinelServer(attack *core.RedisCommand, cli *redis.Client) error {
-	// A scheduled run can start long after its configuration was validated.
-	if attack.Cron() != "" {
-		if err := attack.Validate(); err != nil {
-			return err
-		}
-	}
 	if attack.FlushConfig {
 		// Because redis.Client doesn't have the func `FlushConfig()`, a redis.SentinelClient has to be created
 		sentinelCli := redis.NewSentinelClient(&redis.Options{

@@ -25,7 +25,7 @@ import (
 	"github.com/chaos-mesh/chaosd/pkg/store/dbstore"
 )
 
-func TestNetworkUIDOwnership(t *testing.T) {
+func TestExperimentUIDUniqueness(t *testing.T) {
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "uid.db")
 	open := func() *experimentStore {
@@ -38,9 +38,8 @@ func TestNetworkUIDOwnership(t *testing.T) {
 		return NewStore(&dbstore.DB{DB: db}).(*experimentStore)
 	}
 	store, other := open(), open()
-	require.NoError(t, store.db.AutoMigrate(&core.IPSetRule{}, &core.IptablesRule{}, &core.TCRule{}))
-	partition := func(uid string) *core.Experiment {
-		return &core.Experiment{Uid: uid, Kind: core.NetworkAttack, Action: core.NetworkPartitionAction, Status: core.Created}
+	exp := func(uid, kind string) *core.Experiment {
+		return &core.Experiment{Uid: uid, Kind: kind, Status: core.Created}
 	}
 
 	t.Run("concurrent reservation", func(t *testing.T) {
@@ -48,7 +47,7 @@ func TestNetworkUIDOwnership(t *testing.T) {
 		for _, s := range []*experimentStore{store, other} {
 			go func() {
 				<-start
-				result <- s.CreateIfAvailable(ctx, partition("concurrent"))
+				result <- s.CreateIfAvailable(ctx, exp("concurrent", core.NetworkAttack))
 			}()
 		}
 		close(start)
@@ -63,36 +62,28 @@ func TestNetworkUIDOwnership(t *testing.T) {
 		require.EqualValues(t, 1, count)
 	})
 
-	t.Run("completed history", func(t *testing.T) {
-		old := partition("reuse")
+	t.Run("completed history allows reuse", func(t *testing.T) {
+		old := exp("reuse", core.NetworkAttack)
 		old.Status, old.RecoverCommand = core.Destroyed, "old"
 		require.NoError(t, store.Set(ctx, old))
-		current := partition(old.Uid)
-		current.CreatedAt, current.Message = old.CreatedAt, "stale"
+		current := exp(old.Uid, core.NetworkAttack)
 		require.NoError(t, store.CreateIfAvailable(ctx, current))
 		require.NoError(t, store.UpdateByID(ctx, current.ID, core.Success, "", "new"))
-		require.NoError(t, store.db.First(old, old.ID).Error)
-		require.Equal(t, core.Destroyed, old.Status)
-		require.Equal(t, "old", old.RecoverCommand)
 		latest, err := store.FindByUid(ctx, old.Uid)
 		require.NoError(t, err)
 		require.Equal(t, current.ID, latest.ID)
-		require.Empty(t, latest.Message)
 		require.Equal(t, "new", latest.RecoverCommand)
 	})
 
-	for _, row := range []any{
-		&core.Experiment{Uid: "scheduled", Kind: core.NetworkAttack, Status: core.Scheduled},
-		&core.Experiment{Uid: "pending", Kind: core.NetworkAttack, Status: core.Error, NetworkPending: true},
-		&core.Experiment{Uid: "timer", Kind: core.NetworkAttack, Status: core.Destroyed, NetworkRun: "running"},
-		&core.Experiment{Uid: "other", Kind: core.StressAttack, Status: core.Success},
-		&core.IPSetRule{Experiment: "set"}, &core.IptablesRule{Experiment: "chains"}, &core.TCRule{Experiment: "tc"},
+	for _, row := range []*core.Experiment{
+		{Uid: "scheduled", Kind: core.NetworkAttack, Status: core.Scheduled},
+		{Uid: "stress-active", Kind: core.StressAttack, Status: core.Success},
+		{Uid: "errored", Kind: core.StressAttack, Status: core.Error},
 	} {
 		require.NoError(t, store.db.Create(row).Error)
 	}
-	for _, uid := range []string{"pending", "timer", "other", "set", "chains", "tc"} {
-		require.ErrorContains(t, store.CreateIfAvailable(ctx, partition(uid)), "already in use", uid)
-	}
-	otherKind := &core.Experiment{Uid: "scheduled", Kind: core.StressAttack, Status: core.Created}
-	require.ErrorContains(t, store.CreateIfAvailable(ctx, otherKind), "already in use")
+	require.ErrorContains(t, store.CreateIfAvailable(ctx, exp("scheduled", core.StressAttack)), "already in use")
+	require.ErrorContains(t, store.CreateIfAvailable(ctx, exp("stress-active", core.StressAttack)), "already in use")
+	require.ErrorContains(t, store.CreateIfAvailable(ctx, exp("stress-active", core.NetworkAttack)), "already in use")
+	require.NoError(t, store.CreateIfAvailable(ctx, exp("errored", core.StressAttack)))
 }

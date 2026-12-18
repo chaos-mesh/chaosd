@@ -34,10 +34,6 @@ func (s *Server) RecoverAttack(uid string) error {
 		return perr.Errorf("experiment %s not found", uid)
 	}
 
-	if exp.ManagesNetworkState() {
-		return NetworkAttack.Recover(*exp, s.newEnvironment(uid))
-	}
-
 	if exp.Status == core.Destroyed {
 		return nil
 	}

@@ -16,7 +16,6 @@ package chaosd
 
 import (
 	"context"
-	"errors"
 	"sync"
 
 	"github.com/google/uuid"
@@ -30,10 +29,8 @@ import (
 
 type Environment struct {
 	//revive:disable-next-line:var-naming Preserve the public attack environment field.
-	AttackUid    string
-	Chaos        *Server
-	experimentID uint
-	runUID       string
+	AttackUid string
+	Chaos     *Server
 }
 
 type AttackType interface {
@@ -74,15 +71,6 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 		RecoverCommand: options.RecoverData(),
 		LaunchMode:     launchMode,
 	}
-	// Serialize network schedule registration through the final status write.
-	// Cancellation must not release a UID while its cron job is being registered.
-	if exp.ManagesNetworkState() && options.Cron() != "" {
-		lock, lockErr := s.lockNetworkRules()
-		if lockErr != nil {
-			return uid, lockErr
-		}
-		defer lock.Close()
-	}
 	if err = s.expStore.CreateIfAvailable(context.Background(), exp); err != nil {
 		return uid, err
 	}
@@ -95,28 +83,18 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 			return
 		}
 
-		// The network transaction has already committed the immediate result.
-		if _, ok := attackType.(networkAttack); ok && options.Cron() == "" && exp.ManagesNetworkState() {
-			return
-		}
 		var newStatus string
 		if len(options.Cron()) > 0 {
 			newStatus = core.Scheduled
 		} else {
 			newStatus = core.Success
 		}
-		if updateErr := s.expStore.UpdateByID(context.Background(), exp.ID, newStatus, "", options.RecoverData()); updateErr != nil {
-			if newStatus == core.Scheduled && exp.ManagesNetworkState() {
-				err = errors.Join(updateErr, s.Cron.Remove(exp.ID),
-					s.expStore.UpdateByID(context.Background(), exp.ID, core.Error, updateErr.Error(), options.RecoverData()))
-				return
-			}
-			log.Error("failed to update experiment", zap.Error(updateErr))
+		if err := s.expStore.UpdateByID(context.Background(), exp.ID, newStatus, "", options.RecoverData()); err != nil {
+			log.Error("failed to update experiment", zap.Error(err))
 		}
 	}()
 
 	env := s.newEnvironment(uid)
-	env.experimentID = exp.ID
 	if len(options.Cron()) > 0 {
 		if err = s.Cron.ScheduleRuns(exp, options.Cron(), scheduledRunFuncs(attackType, exp, env)); err != nil {
 			err = perr.WithStack(err)
@@ -138,8 +116,6 @@ func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environm
 		if err != nil {
 			return scheduler.RunFuncs{}, err
 		}
-		runEnv := env
-		runEnv.experimentID, runEnv.runUID = exp.ID, run.UID
 		var once sync.Once
 		publishRecovery := func() {
 			once.Do(func() {
@@ -150,9 +126,9 @@ func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environm
 			Attack: func() error {
 				var err error
 				if attack, ok := attackType.(earlyRecoveryAttack); ok {
-					err = attack.attackWithRecovery(options, runEnv, publishRecovery)
+					err = attack.attackWithRecovery(options, env, publishRecovery)
 				} else {
-					err = attackType.Attack(options, runEnv)
+					err = attackType.Attack(options, env)
 				}
 				if err == nil {
 					publishRecovery()
@@ -160,15 +136,11 @@ func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environm
 				return err
 			},
 			Recover: func() error {
-				err := attackType.Recover(core.Experiment{
+				return attackType.Recover(core.Experiment{
 					ID: exp.ID, Uid: exp.Uid, CreatedAt: exp.CreatedAt, UpdatedAt: exp.UpdatedAt,
 					Status: exp.Status, Message: exp.Message, Kind: exp.Kind, Action: exp.Action,
 					RecoverCommand: run.RecoverCommand, LaunchMode: exp.LaunchMode,
-				}, runEnv)
-				if err != nil && exp.ManagesNetworkState() {
-					return errors.Join(err, env.Chaos.Cron.Remove(exp.ID))
-				}
-				return err
+				}, env)
 			},
 		}, nil
 	}

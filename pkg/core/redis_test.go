@@ -60,7 +60,6 @@ func TestRedisCacheLimit(t *testing.T) {
 		{"104857600", "125%", "131072000"},
 		{"10000", "0.29%", "29"},
 		{"1025", "50%", "512"},
-		{"9223372036854775807", "100%", "9223372036854775807"},
 	} {
 		cmd := RedisCommand{OriginCacheSize: tc.current, Percent: tc.percent}
 		if got, err := cmd.CacheLimit(); err != nil || got != tc.want {

@@ -15,14 +15,12 @@ package core
 
 import (
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/pingcap/errors"
-	"golang.org/x/sys/unix"
 )
 
 type AttackConfig interface {
@@ -135,13 +133,4 @@ func validateConfigFile(path, field string, access int) error {
 		return errors.Wrap(err, field)
 	}
 	return file.Close()
-}
-
-// Replacing a configuration through a sibling file requires write and search access.
-func validateConfigDirectory(path, service string) error {
-	dir := filepath.Dir(path)
-	if err := unix.Access(dir, unix.W_OK|unix.X_OK); err != nil {
-		return errors.Wrapf(err, "cannot write to %s configuration directory %q", service, dir)
-	}
-	return nil
 }
