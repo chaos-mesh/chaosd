@@ -53,17 +53,7 @@ func (n networkAttack) Attack(options core.AttackConfig, env Environment) error 
 
 	switch attack.Action {
 	case core.NetworkDNSAction:
-		if attack.NeedApplyEtcHosts() {
-			if err := n.applyEtcHosts(attack, env.AttackUid); err != nil {
-				return perrors.WithStack(err)
-			}
-		}
-
-		if attack.NeedApplyDNSServer() {
-			if err := env.Chaos.updateDNSServer(attack); err != nil {
-				return perrors.WithStack(err)
-			}
-		}
+		return n.applyDNS(attack, env)
 
 	case core.NetworkPortOccupiedAction:
 		return env.Chaos.applyPortOccupied(attack)
@@ -394,24 +384,49 @@ func newTCRule(attack *core.NetworkCommand, newTC *pb.Tc, uid string) (*core.TCR
 	}, nil
 }
 
-func (n networkAttack) applyEtcHosts(attack *core.NetworkCommand, uid string) error {
-	recoverFlag := true
-	backup := n.hostsPath + ".chaosd." + uid
-	backupCmd := exec.Command("/bin/bash", "-c", `mv "$1" "$2" && touch "$1"`, "backup", n.hostsPath, backup)
-
-	defer func() {
-		if recoverFlag {
-			if err := n.recoverEtcHosts(uid); err != nil {
-				log.Error("Error recover env: %s\n", zap.Error(err))
-			}
+func (n networkAttack) applyDNS(attack *core.NetworkCommand, env Environment) error {
+	var err error
+	hosts := attack.NeedApplyEtcHosts()
+	if hosts {
+		// Linking fails if an earlier run still owns the backup.
+		backup := n.hostsPath + ".chaosd." + env.AttackUid
+		if err := os.Link(n.hostsPath, backup); err != nil {
+			return err
 		}
-	}()
+		if err := os.Remove(n.hostsPath); err != nil {
+			return errors.Join(err, os.Remove(backup))
+		}
+		err = n.writeEtcHosts(attack, backup)
+	}
+	if err == nil && attack.NeedApplyDNSServer() {
+		err = env.Chaos.updateDNSServer(attack)
+	}
+	if err == nil || !hosts {
+		return err
+	}
 
-	stdout, err := backupCmd.CombinedOutput()
+	if restoreErr := n.recoverEtcHosts(env.AttackUid); restoreErr != nil {
+		// Keep the UID reserved for manual recovery and stop further runs.
+		err = errors.Join(err, fmt.Errorf("could not restore hosts (%w), retry recovery with UID %s", restoreErr, env.AttackUid))
+		if env.runUID != "" {
+			err = errors.Join(err, env.Chaos.Cron.Remove(env.experimentID))
+		}
+		exp := &core.Experiment{ID: env.experimentID, Status: core.Error, Message: err.Error(), NetworkPending: true}
+		err = errors.Join(err, env.Chaos.expStore.SaveNetwork(context.Background(), exp, nil))
+	}
+	return err
+}
+
+func (n networkAttack) writeEtcHosts(attack *core.NetworkCommand, backup string) error {
+	fd, err := os.OpenFile(n.hostsPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
 	if err != nil {
-		log.Error(backupCmd.String()+string(stdout), zap.Error(err))
 		return perrors.WithStack(err)
 	}
+	defer func() {
+		if err := fd.Close(); err != nil {
+			log.Error("Error closing file: %s\n", zap.Error(err))
+		}
+	}()
 
 	fileBytes, err := os.ReadFile(backup) // #nosec
 	if err != nil {
@@ -435,16 +450,6 @@ func (n networkAttack) applyEtcHosts(attack *core.NetworkCommand, uid string) er
 	if err != nil {
 		return perrors.WithStack(err)
 	}
-
-	fd, err := os.OpenFile(n.hostsPath, os.O_RDWR|os.O_APPEND, 0600)
-	if err != nil {
-		return perrors.WithStack(err)
-	}
-	defer func() {
-		if err := fd.Close(); err != nil {
-			log.Error("Error closing file: %s\n", zap.Error(err))
-		}
-	}()
 
 	w := bufio.NewWriter(fd)
 
@@ -478,7 +483,6 @@ func (n networkAttack) applyEtcHosts(attack *core.NetworkCommand, uid string) er
 	if err != nil {
 		return perrors.WithStack(err)
 	}
-	recoverFlag = false
 	return nil
 }
 
@@ -520,6 +524,10 @@ func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
 
 	switch attack.Action {
 	case core.NetworkDNSAction:
+		// A failed DNS update left only the hosts backup to restore.
+		if exp.NetworkPending {
+			return n.recoverEtcHosts(env.AttackUid)
+		}
 		// v1.0 serialized the Go field names. Read those only for recovery,
 		// without applying defaults to either snapshot format.
 		if !attack.NeedApplyEtcHosts() && !attack.NeedApplyDNSServer() {
@@ -827,13 +835,7 @@ func (s *Server) recoverPortOccupied(attack *core.NetworkCommand, _ string) erro
 }
 
 func (n networkAttack) recoverEtcHosts(uid string) error {
-	recoverCmd := exec.Command("mv", n.hostsPath+".chaosd."+uid, n.hostsPath)
-	stdout, err := recoverCmd.CombinedOutput()
-	if err != nil {
-		log.Error(recoverCmd.String()+string(stdout), zap.Error(err))
-		return perrors.WithStack(err)
-	}
-	return nil
+	return os.Rename(n.hostsPath+".chaosd."+uid, n.hostsPath)
 }
 
 func (s *Server) recoverNICDown(attack *core.NetworkCommand) error {

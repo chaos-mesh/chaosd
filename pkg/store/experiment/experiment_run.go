@@ -64,8 +64,7 @@ func (store *experimentRunStore) LatestRun(_ context.Context, id uint) (*core.Ex
 	run := &core.ExperimentRun{}
 	if err := store.db.
 		Preload("Experiment").
-		Order("start_at DESC").
-		First(&run, "experiment_id = ?", id).
+		Last(run, "experiment_id = ?", id).
 		Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil

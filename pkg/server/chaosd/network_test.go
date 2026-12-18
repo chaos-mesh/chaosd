@@ -16,6 +16,7 @@ package chaosd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -134,16 +135,20 @@ func TestRecoverTCQueryFailure(t *testing.T) {
 
 type recordingDaemon struct {
 	pb.UnimplementedChaosDaemonServer
-	mu     sync.Mutex
-	failTC int
-	dns    []*pb.SetDNSServerRequest
-	chains []*pb.Chain
-	sets   map[string][]string
-	tcs    []*pb.Tc
+	mu      sync.Mutex
+	failTC  int
+	failDNS func() error
+	dns     []*pb.SetDNSServerRequest
+	chains  []*pb.Chain
+	sets    map[string][]string
+	tcs     []*pb.Tc
 }
 
 func (d *recordingDaemon) SetDNSServer(_ context.Context, req *pb.SetDNSServerRequest) (*emptypb.Empty, error) {
 	d.dns = append(d.dns, req)
+	if d.failDNS != nil {
+		return nil, d.failDNS()
+	}
 	return &emptypb.Empty{}, nil
 }
 
@@ -224,6 +229,67 @@ func TestNetworkDNS(t *testing.T) {
 				require.Equal(t, []*pb.SetDNSServerRequest{{Enable: true, DnsServer: tc.server}, {}}, d.dns)
 			}
 		})
+	}
+}
+
+func TestNetworkDNSRollback(t *testing.T) {
+	for _, scheduled := range []bool{false, true} {
+		for _, blockRestore := range []bool{false, true} {
+			name := fmt.Sprintf("scheduled=%t/blocked=%t", scheduled, blockRestore)
+			t.Run(name, func(t *testing.T) {
+				d := &recordingDaemon{}
+				dir := t.TempDir()
+				s, _ := openNetworkServer(t, filepath.Join(dir, "dns.db"), d)
+				hosts := filepath.Join(dir, "hosts")
+				original := []byte("127.0.0.1 localhost\n")
+				require.NoError(t, os.WriteFile(hosts, original, 0600))
+				old := NetworkAttack
+				NetworkAttack = networkAttack{hostsPath: hosts}
+				t.Cleanup(func() { NetworkAttack = old })
+
+				cmd := core.NewNetworkCommand()
+				cmd.Action, cmd.DNSServer = core.NetworkDNSAction, "192.0.2.10"
+				cmd.DNSDomainName, cmd.DNSIp = "example.test", "192.0.2.1"
+				if scheduled {
+					cmd.Schedule, cmd.Duration = "@every 1h", "1m"
+				}
+				d.failDNS = func() error {
+					if blockRestore {
+						// Block replacement of the hosts file while leaving the backup intact.
+						require.NoError(t, os.Rename(hosts, hosts+".mapped"))
+						require.NoError(t, os.Mkdir(hosts, 0700))
+					}
+					return errors.New("resolver update failed")
+				}
+				uid, err := s.ExecuteAttack(NetworkAttack, cmd, core.ServerMode)
+				if scheduled {
+					require.NoError(t, err)
+					s.Cron.Entries()[0].Job.Run()
+				} else {
+					require.ErrorContains(t, err, "resolver update failed")
+				}
+				if blockRestore {
+					if !scheduled {
+						require.ErrorContains(t, err, "retry recovery with UID "+uid)
+					}
+					require.NoError(t, os.Remove(hosts))
+					require.NoError(t, os.Rename(hosts+".mapped", hosts))
+					require.Empty(t, s.Cron.Entries())
+					retry := testPartition()
+					retry.UID = uid
+					_, err = s.ExecuteAttack(NetworkAttack, retry, core.ServerMode)
+					require.ErrorContains(t, err, "already in use")
+					require.NoError(t, s.RecoverAttack(uid))
+					_, err = s.ExecuteAttack(NetworkAttack, retry, core.ServerMode)
+					require.NoError(t, err)
+				}
+				got, err := os.ReadFile(hosts)
+				require.NoError(t, err)
+				require.Equal(t, original, got)
+				require.NoFileExists(t, hosts+".chaosd."+uid)
+				require.Len(t, d.dns, 1)
+			})
+		}
 	}
 }
 

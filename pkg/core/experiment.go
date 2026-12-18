@@ -85,8 +85,8 @@ type Experiment struct {
 	RecoverCommand string `json:"recover_command"`
 	LaunchMode     string `json:"launch_mode"`
 
-	// NetworkPending survives an interrupted rule change. NetworkRun identifies
-	// the scheduled run that owns the live rules until its timer cleans up.
+	// NetworkPending marks an unfinished rule change or hosts rollback.
+	// NetworkRun identifies the scheduled run that owns the live rules.
 	NetworkPending bool   `json:"-"`
 	NetworkRun     string `json:"-"`
 

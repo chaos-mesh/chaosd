@@ -335,6 +335,7 @@ func (n *NetworkCommand) IperfDuration() (string, error) {
 }
 
 func (n *NetworkCommand) CompleteDefaults() {
+	n.Kind = NetworkAttack
 	n.RollbackFailed = false
 	if n.Action != NetworkFloodAction {
 		n.Parallel = 0

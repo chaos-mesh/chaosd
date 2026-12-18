@@ -123,7 +123,8 @@ func (e *experimentStore) FindByUid(_ context.Context, uid string) (*core.Experi
 	exps := make([]*core.Experiment, 0)
 	if err := e.db.
 		Where("uid = ?", uid).
-		Order("created_at DESC, id DESC").
+		Order("id DESC").
+		Limit(1).
 		Find(&exps).
 		Error; err != nil {
 		return nil, perr.WithStack(err)

@@ -372,7 +372,9 @@ func TestAttackInputRoutes(t *testing.T) {
 	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 {
 		t.Errorf("parallel = %d", cmd.Parallel)
 	}
-	post("network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"0s"}`)
+	if got := post("network", `{"kind":"stress","action":"delay","device":"eth0","latency":"1s","jitter":"0s"}`).AttackKind(); got != core.NetworkAttack {
+		t.Errorf("network request dispatched as %q", got)
+	}
 	delay := post("http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1.5s"}`).(*core.HTTPAttackConfig)
 	if got := delay.Config.Rules[0].Actions.Delay; got == nil || *got != "1500ms" {
 		t.Errorf("proxy delay = %v", got)

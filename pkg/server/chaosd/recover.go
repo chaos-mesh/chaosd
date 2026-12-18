@@ -38,6 +38,14 @@ func (s *Server) RecoverAttack(uid string) error {
 		return s.recoverNetworkRules(exp, "")
 	}
 
+	if exp.Kind == core.NetworkAttack && exp.Action == core.NetworkDNSAction && exp.NetworkPending {
+		if err := NetworkAttack.Recover(*exp, s.newEnvironment(uid)); err != nil {
+			return err
+		}
+		exp.Status, exp.Message, exp.NetworkPending = core.Destroyed, "", false
+		return s.expStore.SaveNetwork(context.Background(), exp, nil)
+	}
+
 	if exp.Status == core.Destroyed {
 		return nil
 	}
