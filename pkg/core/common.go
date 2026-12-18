@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/pingcap/errors"
 	"golang.org/x/sys/unix"
 )
@@ -92,6 +93,14 @@ func (config SchedulerConfig) validatePositiveDuration() error {
 	d, err := config.ScheduleDuration()
 	if err != nil || d == nil || *d <= 0 {
 		return errors.New("duration must be positive, e.g. 500ms or 1m30s")
+	}
+	return nil
+}
+
+// ValidateExperimentUID checks an explicitly supplied UID on creation only.
+func ValidateExperimentUID(uid string) error {
+	if err := uuid.Validate(uid); err != nil {
+		return ErrAttackConfigValidation.New("uid must be a valid UUID")
 	}
 	return nil
 }

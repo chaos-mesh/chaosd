@@ -15,6 +15,7 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -121,6 +122,32 @@ func (s *HttpServer) systemHandler(engine *gin.Engine) {
 	}
 }
 
+func bindAttack(c *gin.Context, attack interface{ GetUID() string }) bool {
+	if err := c.ShouldBindBodyWithJSON(attack); err != nil {
+		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+		return false
+	}
+	// A string field alone cannot distinguish omission from "" or null.
+	// Keep the stored configuration unchanged for recovery of older attacks.
+	if attack.GetUID() == "" {
+		var input struct {
+			UID json.RawMessage `json:"uid"`
+		}
+		if err := c.ShouldBindBodyWithJSON(&input); err != nil {
+			_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
+			return false
+		}
+		if input.UID == nil {
+			return true
+		}
+	}
+	if err := core.ValidateExperimentUID(attack.GetUID()); err != nil {
+		handleError(c, err)
+		return false
+	}
+	return true
+}
+
 // @Summary Create process attack.
 // @Description Create process attack.
 // @Tags attack
@@ -132,8 +159,7 @@ func (s *HttpServer) systemHandler(engine *gin.Engine) {
 // @Router /api/attack/process [post]
 func (s *HttpServer) createProcessAttack(c *gin.Context) {
 	attack := core.NewProcessCommand()
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, attack) {
 		return
 	}
 
@@ -164,8 +190,7 @@ func (s *HttpServer) createProcessAttack(c *gin.Context) {
 // @Router /api/attack/network [post]
 func (s *HttpServer) createNetworkAttack(c *gin.Context) {
 	attack := core.NewNetworkCommand()
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, attack) {
 		return
 	}
 
@@ -196,8 +221,7 @@ func (s *HttpServer) createNetworkAttack(c *gin.Context) {
 // @Router /api/attack/stress [post]
 func (s *HttpServer) createStressAttack(c *gin.Context) {
 	attack := core.NewStressCommand()
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, attack) {
 		return
 	}
 
@@ -228,8 +252,7 @@ func (s *HttpServer) createStressAttack(c *gin.Context) {
 // @Router /api/attack/disk [post]
 func (s *HttpServer) createDiskAttack(c *gin.Context) {
 	options := core.NewDiskOptionForServer()
-	if err := c.ShouldBindJSON(options); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, options) {
 		return
 	}
 
@@ -261,8 +284,7 @@ func (s *HttpServer) createDiskAttack(c *gin.Context) {
 // @Router /api/attack/file [post]
 func (s *HttpServer) createFileAttack(c *gin.Context) {
 	attack := core.NewFileCommand()
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, attack) {
 		return
 	}
 
@@ -294,8 +316,7 @@ func (s *HttpServer) createFileAttack(c *gin.Context) {
 // @Router /api/attack/host [post]
 func (s *HttpServer) createHostAttack(c *gin.Context) {
 	attack := core.NewHostCommand()
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, attack) {
 		return
 	}
 
@@ -327,8 +348,7 @@ func (s *HttpServer) createHostAttack(c *gin.Context) {
 // @Router /api/attack/clock [post]
 func (s *HttpServer) createClockAttack(c *gin.Context) {
 	options := core.NewClockOption()
-	if err := c.ShouldBindJSON(options); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, options) {
 		return
 	}
 
@@ -359,8 +379,7 @@ func (s *HttpServer) createClockAttack(c *gin.Context) {
 // @Router /api/attack/http [post]
 func (s *HttpServer) createHTTPAttack(c *gin.Context) {
 	attack := core.NewHTTPAttackOption()
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, attack) {
 		return
 	}
 
@@ -391,8 +410,7 @@ func (s *HttpServer) createHTTPAttack(c *gin.Context) {
 // @Router /api/attack/jvm [post]
 func (s *HttpServer) createJVMAttack(c *gin.Context) {
 	options := core.NewJVMCommand()
-	if err := c.ShouldBindJSON(options); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, options) {
 		return
 	}
 
@@ -423,8 +441,7 @@ func (s *HttpServer) createJVMAttack(c *gin.Context) {
 // @Router /api/attack/kafka [post]
 func (s *HttpServer) createKafkaAttack(c *gin.Context) {
 	options := core.NewKafkaCommand()
-	if err := c.ShouldBindJSON(options); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, options) {
 		return
 	}
 
@@ -455,8 +472,7 @@ func (s *HttpServer) createKafkaAttack(c *gin.Context) {
 // @Router /api/attack/vm [post]
 func (s *HttpServer) createVMAttack(c *gin.Context) {
 	options := core.NewVMOption()
-	if err := c.ShouldBindJSON(options); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, options) {
 		return
 	}
 
@@ -487,8 +503,7 @@ func (s *HttpServer) createVMAttack(c *gin.Context) {
 // @Router /api/attack/redis [post]
 func (s *HttpServer) createRedisAttack(c *gin.Context) {
 	attack := core.NewRedisCommand()
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, attack) {
 		return
 	}
 
@@ -519,8 +534,7 @@ func (s *HttpServer) createRedisAttack(c *gin.Context) {
 // @Router /api/attack/user_defined [post]
 func (s *HttpServer) createUserDefinedAttack(c *gin.Context) {
 	attack := core.NewUserDefinedOption()
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	if !bindAttack(c, attack) {
 		return
 	}
 

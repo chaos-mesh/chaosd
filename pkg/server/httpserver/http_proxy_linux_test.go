@@ -28,6 +28,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -90,9 +91,10 @@ func TestHTTPProxyRoute(t *testing.T) {
 			router := gin.New()
 			router.Use(utils.MWHandleErrors())
 			server.handler(router)
-			body := `{"action":"abort","target":"Request","proxy_ports":[8080],"uid":"proxy-test"}`
+			uid := uuid.NewString()
+			body := fmt.Sprintf(`{"action":"abort","target":"Request","proxy_ports":[8080],"uid":%q}`, uid)
 			if action == "delay" {
-				body = `{"action":"delay","target":"Request","proxy_ports":[8080],"delay":"250ms","uid":"proxy-test"}`
+				body = fmt.Sprintf(`{"action":"delay","target":"Request","proxy_ports":[8080],"delay":"250ms","uid":%q}`, uid)
 			}
 			request := httptest.NewRequest(http.MethodPost, "/api/attack/http", strings.NewReader(body))
 			request.Header.Set("Content-Type", "application/json")
@@ -105,7 +107,7 @@ func TestHTTPProxyRoute(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 				t.Fatal(err)
 			}
-			if result.UID != "proxy-test" {
+			if result.UID != uid {
 				t.Fatalf("UID = %q", result.UID)
 			}
 			exp, err := store.FindByUid(context.Background(), result.UID)

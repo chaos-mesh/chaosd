@@ -29,7 +29,13 @@ func NewAttackCommand() *cobra.Command {
 	}
 
 	var uid string
-	cmd.PersistentFlags().StringVarP(&uid, "uid", "", "", "Experiment UID; generated automatically if omitted")
+	cmd.PersistentFlags().StringVar(&uid, "uid", "", "Experiment UUID (generated automatically if omitted)")
+	cmd.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+		if cmd.Flags().Changed("uid") {
+			return core.ValidateExperimentUID(uid)
+		}
+		return nil
+	}
 
 	cmd.AddCommand(
 		NewProcessAttackCommand(&uid),
