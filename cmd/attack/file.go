@@ -124,7 +124,7 @@ func NewFileAppendCommand(dep fx.Option, options *core.FileCommand) *cobra.Comma
 
 	cmd.Flags().StringVarP(&options.FileName, "file-name", "f", "", "Existing file path to append to")
 	cmd.Flags().StringVarP(&options.Data, "data", "d", "", "Data to append, followed by a newline")
-	cmd.Flags().IntVarP(&options.Count, "count", "c", 1, "Number of times to append the data")
+	cmd.Flags().IntVarP(&options.Count, "count", "c", core.DefaultAppendCount, "Number of times to append the data (must be positive)")
 
 	return cmd
 }
@@ -149,7 +149,6 @@ func NewFileReplaceCommand(dep fx.Option, options *core.FileCommand) *cobra.Comm
 }
 
 func commonFileAttackFunc(options *core.FileCommand, chaos *chaosd.Server) {
-	options.CompleteDefaults()
 	if err := options.Validate(); err != nil {
 		utils.ExitWithError(utils.ExitBadArgs, err)
 	}

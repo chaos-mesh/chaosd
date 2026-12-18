@@ -62,11 +62,11 @@ type HTTPAttackOption struct {
 
 	ProxyPorts []uint `json:"proxy_ports"`
 	Target     string `json:"target"`
-	Port       int32  `json:"port,omitempty"`
+	Port       *int32 `json:"port,omitempty"`
 	Path       string `json:"path,omitempty"`
 	Method     string `json:"method,omitempty"`
 	Code       string `json:"code,omitempty"`
-	Abort      bool   `json:"abort"`
+	Abort      *bool  `json:"abort,omitempty"`
 	Delay      string `json:"delay"`
 
 	FilePath string `json:"file_path,omitempty"`
@@ -120,16 +120,20 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 		}
 		if o.Code != "" {
 			code, err := strconv.Atoi(o.Code)
-			if err != nil {
-				return nil, errors.Wrapf(err, "parsing %v", o)
+			if err != nil || code < 100 || code > 599 {
+				return nil, errors.New("code must be an HTTP status between 100 and 599")
 			}
 			codeI32 := int32(code)
 			rule.Selector.Code = &codeI32
 		}
-		if o.Port != 0 {
-			rule.Selector.Port = &o.Port
+		if o.Port != nil && (*o.Port < 1 || *o.Port > 65535) {
+			return nil, errors.New("port must be between 1 and 65535")
 		}
+		rule.Selector.Port = o.Port
 		abort := o.Action == HTTPAbortAction
+		if o.Abort != nil && *o.Abort != abort {
+			return nil, errors.Errorf("abort conflicts with action %s", o.Action)
+		}
 		rule.Actions.Abort = &abort
 		if o.Action == HTTPDelayAction {
 			rule.Actions.Abort = nil
@@ -137,6 +141,9 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 		}
 		ports := make([]uint32, len(o.ProxyPorts))
 		for i, port := range o.ProxyPorts {
+			if port < 1 || port > 65535 {
+				return nil, errors.New("proxy_ports must be between 1 and 65535")
+			}
 			ports[i] = uint32(port)
 		}
 		c.ProxyPorts = ports

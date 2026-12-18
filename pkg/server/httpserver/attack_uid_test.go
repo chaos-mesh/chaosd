@@ -35,6 +35,8 @@ func TestAttackUID(t *testing.T) {
 	const attack = `{"action":"delay","device":"test0","latency":"10ms"`
 	for _, field := range []string{
 		`"uid":"demo"`,
+		`"uid":""`,
+		`"uid":null`,
 		`"uid":"not-a-uuid","schedule":"@every 1h","duration":"1m"`,
 	} {
 		requestAttack(t, router, http.MethodPost, path, attack+","+field+"}", http.StatusBadRequest)
@@ -45,16 +47,10 @@ func TestAttackUID(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, records)
 
-	for _, body := range []string{
-		attack + "}",
-		attack + `,"uid":""}`,
-		attack + `,"uid":null}`,
-	} {
-		response := requestAttack(t, router, http.MethodPost, path, body, http.StatusOK)
-		var result utils.Response
-		require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
-		require.NoError(t, uuid.Validate(result.UID))
-		_, err = server.exp.FindByUid(t.Context(), result.UID)
-		require.NoError(t, err)
-	}
+	response := requestAttack(t, router, http.MethodPost, path, attack+"}", http.StatusOK)
+	var result utils.Response
+	require.NoError(t, json.Unmarshal(response.Body.Bytes(), &result))
+	require.NoError(t, uuid.Validate(result.UID))
+	_, err = server.exp.FindByUid(t.Context(), result.UID)
+	require.NoError(t, err)
 }

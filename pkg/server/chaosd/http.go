@@ -148,52 +148,42 @@ func (attackHTTP) Recover(exp core.Experiment, _ Environment) error {
 	return nil
 }
 
-func attackHTTPRequest(attackConf *core.HTTPAttackConfig) error {
-	if attackConf.EnableConnPool {
-		var HTTPTransport = &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   30 * time.Second,
-				KeepAlive: 60 * time.Second,
-			}).DialContext,
-			MaxIdleConns:          100,
-			IdleConnTimeout:       60 * time.Second,
-			ExpectContinueTimeout: 30 * time.Second,
-			MaxIdleConnsPerHost:   100,
+func newHTTPAttackTransport(enableConnPool bool) *http.Transport {
+	if !enableConnPool {
+		// Preserve the default proxy and timeout settings without sharing connections.
+		transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
+		if base, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = base.Clone()
 		}
-
-		client := &http.Client{
-			Transport: HTTPTransport,
-		}
-		for i := 0; i < attackConf.Count; i++ {
-			req, err := http.NewRequest(http.MethodGet, attackConf.URL, nil)
-			if err != nil {
-				return errors.Wrap(err, "create HTTP request")
-			}
-			resp, err := client.Do(req)
-			if err != nil {
-				return errors.Wrap(err, "HTTP request")
-			}
-			defer resp.Body.Close()
-			data, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return errors.Wrap(err, "read response body")
-			}
-			attackConf.Logger.Info("response body: " + string(data))
-		}
-	} else {
-		for i := 0; i < attackConf.Count; i++ {
-			resp, err := http.Get(attackConf.URL)
-			if err != nil {
-				return errors.Wrap(err, "HTTP request")
-			}
-			defer resp.Body.Close()
-			data, err := io.ReadAll(resp.Body)
-			if err != nil {
-				return errors.Wrap(err, "read response body")
-			}
-			attackConf.Logger.Info("response body: " + string(data))
-		}
+		transport.DisableKeepAlives = true
+		return transport
 	}
+	return &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   30 * time.Second,
+			KeepAlive: 60 * time.Second,
+		}).DialContext,
+		MaxIdleConns:          100,
+		IdleConnTimeout:       60 * time.Second,
+		ExpectContinueTimeout: 30 * time.Second,
+		MaxIdleConnsPerHost:   100,
+	}
+}
 
+func attackHTTPRequest(attackConf *core.HTTPAttackConfig) error {
+	client := &http.Client{Transport: newHTTPAttackTransport(attackConf.EnableConnPool)}
+	defer client.CloseIdleConnections()
+	for range attackConf.Count {
+		resp, err := client.Get(attackConf.URL)
+		if err != nil {
+			return errors.Wrap(err, "HTTP request")
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return errors.Wrap(err, "read response body")
+		}
+		attackConf.Logger.Info("response body: " + string(data))
+	}
 	return nil
 }

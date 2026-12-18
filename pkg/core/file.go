@@ -57,6 +57,7 @@ const (
 	FileRenameAction          = "rename"
 	FileAppendAction          = "append"
 	FileReplaceAction         = "replace"
+	DefaultAppendCount        = 1
 )
 
 func (n *FileCommand) Validate() error {
@@ -109,8 +110,8 @@ func (n *FileCommand) validFileAppend() error {
 		return errors.New("file-name is required")
 	}
 
-	if n.Count < 0 {
-		return errors.New("append count cannot be negative")
+	if n.Count <= 0 {
+		return errors.New("append count must be positive")
 	}
 	if len(n.Data) == 0 {
 		return errors.New("append data is required")
@@ -132,19 +133,6 @@ func (n *FileCommand) validFileReplace() error {
 	}
 
 	return nil
-}
-
-func (n *FileCommand) CompleteDefaults() {
-	switch n.Action {
-	case FileAppendAction:
-		n.setDefaultForFileAppend()
-	}
-}
-
-func (n *FileCommand) setDefaultForFileAppend() {
-	if n.Count == 0 {
-		n.Count = 1
-	}
 }
 
 func (n FileCommand) RecoverData() string {

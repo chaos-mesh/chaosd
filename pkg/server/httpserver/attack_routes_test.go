@@ -269,6 +269,7 @@ func TestStressAttackRoute(t *testing.T) {
 		`{"action":"mem","size":"100MiB "}`,
 		`{"action":"mem","size":"101%"}`,
 		`{"action":"mem","size":"1M","workers":-1}`,
+		`{"action":"mem","size":"100MiB","workers":0}`,
 		`{"action":"mem","size":"1","workers":2}`,
 		`{"action":"cpu","workers":1}`,
 		`{"action":"cpu","load":50}`,
@@ -289,7 +290,6 @@ func TestStressAttackRoute(t *testing.T) {
 		{`{"action":"mem","size":"100MiB"}`, 0, 1},
 		{`{"action":"mem","size":"12.5%"}`, 0, 1},
 		{`{"action":"mem","size":"1M"}`, 0, 1},
-		{`{"action":"mem","size":"100MiB","workers":0}`, 0, 1},
 		{`{"action":"mem","size":"100MiB","workers":2}`, 0, 2},
 	} {
 		requestAttack(t, router, http.MethodPost, path, tc.body, http.StatusOK)
@@ -356,6 +356,7 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"file", `{"action":"delete","file-name":"a","dir-name":"b"}`},
 		{"file", `{"action":"modify","file-name":"a","privilege":688}`},
 		{"file", `{"action":"append","file-name":"a","data":"x","count":-1}`},
+		{"file", `{"action":"append","file-name":"a","data":"x","count":0}`},
 		{"file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":-1}`},
 	} {
 		t.Run(tc.kind+"/"+tc.body, func(t *testing.T) {
@@ -393,7 +394,7 @@ func TestAttackInputRoutes(t *testing.T) {
 	if cmd := post("jvm", `{"action":"gc","pid":42}`).(*core.JVMCommand); cmd.Port != 9288 {
 		t.Errorf("port = %d", cmd.Port)
 	}
-	if cmd := post("file", `{"action":"append","file-name":"a","data":"x","count":0}`).(*core.FileCommand); cmd.Count != 1 {
+	if cmd := post("file", `{"action":"append","file-name":"a","data":"x"}`).(*core.FileCommand); cmd.Count != 1 {
 		t.Errorf("count = %d", cmd.Count)
 	}
 	post("file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":0}`)

@@ -43,9 +43,9 @@ type AttackConfig interface {
 }
 
 type SchedulerConfig struct {
-	Schedule string `json:"schedule"`
+	Schedule string `json:"schedule,omitempty"`
 	// Positive Go duration for scheduled attacks, e.g. "1m30s". Optional for HTTP request.
-	Duration string `json:"duration"`
+	Duration string `json:"duration,omitempty"`
 }
 
 func (config SchedulerConfig) Cron() string {
@@ -65,7 +65,7 @@ type CommonAttackConfig struct {
 
 	Action string `json:"action"`
 	Kind   string `json:"kind"`
-	UID    string `json:"uid"`
+	UID    string `json:"uid,omitempty"`
 }
 
 func (config CommonAttackConfig) String() string {

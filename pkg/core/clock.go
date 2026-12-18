@@ -56,13 +56,20 @@ type ClockFuncStore struct {
 
 func NewClockOption() *ClockOption {
 	return &ClockOption{
-		Kind: ClockAttack,
+		Kind:          ClockAttack,
+		ClockIdsSlice: "CLOCK_REALTIME",
 	}
 }
 
 func (opt *ClockOption) PreProcess() error {
 	if err := opt.Validate(); err != nil {
 		return err
+	}
+	if opt.Pid <= 0 {
+		return fmt.Errorf("pid must be positive")
+	}
+	if opt.ClockIdsSlice == "" {
+		return fmt.Errorf("clock-ids-slice must not be empty")
 	}
 	clkIDs := strings.Split(opt.ClockIdsSlice, ",")
 
@@ -110,12 +117,6 @@ func (opt *ClockOption) PreProcess() error {
 		return err
 	}
 	return nil
-}
-
-func (opt *ClockOption) CompleteDefaults() {
-	if len(opt.ClockIdsSlice) == 0 {
-		opt.ClockIdsSlice = "CLOCK_REALTIME"
-	}
 }
 
 func (opt ClockOption) RecoverData() string {

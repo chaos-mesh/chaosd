@@ -44,7 +44,7 @@ func TestRedisCacheLimitSelection(t *testing.T) {
 			request.Percent = "125%"
 			request.CacheSize = size
 			err := request.Validate()
-			if size == "1mb" {
+			if size != "" {
 				if err == nil {
 					t.Fatal("both size and percentage accepted")
 				}

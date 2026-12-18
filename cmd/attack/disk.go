@@ -103,7 +103,7 @@ func NewDiskReadPayloadCommand(dep fx.Option, options *core.DiskOption) *cobra.C
 func NewDiskFillCommand(dep fx.Option, options *core.DiskOption) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "fill",
-		Short: "Fill disk space",
+		Short: "Fill disk space with either --size or --percent",
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.DiskFillAction
 			utils.FxNewAppWithoutLog(dep, fx.Invoke(processDiskAttack)).Run()
@@ -115,7 +115,7 @@ func NewDiskFillCommand(dep fx.Option, options *core.DiskOption) *cobra.Command 
 	cmd.Flags().StringVarP(&options.Path, "path", "p", "",
 		"New file path or existing directory to fill (defaults to the current directory)")
 	cmd.Flags().StringVarP(&options.Percent, "percent", "c", "",
-		"Percentage of total filesystem capacity to fill when --size is omitted")
+		"Percentage of total filesystem capacity to fill, such as 50%")
 	cmd.Flags().BoolVarP(&options.FillByFallocate, "fallocate", "f", true, "Allocate disk space with fallocate instead of writing zeros with dd")
 	return cmd
 }

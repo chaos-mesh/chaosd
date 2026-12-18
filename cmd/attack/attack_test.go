@@ -30,7 +30,7 @@ func TestAttackUID(t *testing.T) {
 		{nil, true},
 		{[]string{"--uid", "12345678-1234-4abc-8000-000000000001"}, true},
 		{[]string{"--uid=demo"}, false},
-		{[]string{"--uid="}, true},
+		{[]string{"--uid="}, false},
 	} {
 		cmd := NewAttackCommand()
 		cmd.SilenceErrors, cmd.SilenceUsage = true, true

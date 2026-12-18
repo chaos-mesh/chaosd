@@ -103,6 +103,7 @@ func TestJVMCommand(t *testing.T) {
 	}
 
 	for _, testCase := range testCases {
+		testCase.cmd.Port = NewJVMCommand().Port
 		testCase.cmd.CompleteDefaults()
 		err := testCase.cmd.Validate()
 		if len(testCase.errMsg) == 0 {

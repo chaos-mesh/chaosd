@@ -29,7 +29,7 @@ func TestNetworkBandwidthReplay(t *testing.T) {
 	a := core.NewNetworkCommand()
 	a.Action, a.Device = core.NetworkBandwidthAction, "test1"
 	a.Rate, a.Limit, a.Buffer = "3mbps", 10000, 1500
-	*a.Peakrate, *a.Minburst = 32000000, 1500
+	a.Peakrate, a.Minburst = new(uint64(32000000)), new(uint32(1500))
 	a.CompleteDefaults()
 	require.NoError(t, a.Validate())
 	_, err := s.ExecuteAttack(NetworkAttack, a, core.CommandMode)

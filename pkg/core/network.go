@@ -100,7 +100,7 @@ func (n *NetworkCommand) Validate() error {
 	case NetworkPartitionAction:
 		return n.validNetworkPartition()
 	case NetworkPortOccupiedAction:
-		return n.validNetworkOccupied()
+		return validateNetworkPort(n.Port)
 	case NetworkBandwidthAction:
 		return n.validNetworkBandwidth()
 	case NetworkNICDownAction:
@@ -121,14 +121,12 @@ func (n *NetworkCommand) validNetworkDelay() error {
 		return errors.New("latency must be a non-negative duration")
 	}
 
-	if len(n.Jitter) > 0 {
-		if jitter, err := time.ParseDuration(n.Jitter); err != nil || jitter < 0 {
-			return errors.New("jitter must be a non-negative duration")
-		}
+	if jitter, err := time.ParseDuration(n.Jitter); err != nil || jitter < 0 {
+		return errors.New("jitter must be a non-negative duration")
 	}
 
-	if !utils.CheckPercent(n.Correlation) {
-		return errors.Errorf("correlation %s not valid", n.Correlation)
+	if n.Correlation == "" || !utils.CheckPercent(n.Correlation) {
+		return errors.Errorf("correlation %q not valid", n.Correlation)
 	}
 
 	if len(n.Device) == 0 {
@@ -156,11 +154,11 @@ func (n *NetworkCommand) validNetworkBandwidth() error {
 	if rate, err := convertUnitToBytes(n.Rate); err != nil || rate == 0 {
 		return errors.New("bandwidth rate must be positive with a bps, kbps, mbps, gbps or tbps suffix")
 	}
-	// Cobra binds these flags to preallocated zero values.
-	peak := n.Peakrate != nil && *n.Peakrate != 0
-	burst := n.Minburst != nil && *n.Minburst != 0
-	if peak != burst {
+	if (n.Peakrate == nil) != (n.Minburst == nil) {
 		return errors.New("peakrate and minburst must be set together")
+	}
+	if n.Peakrate != nil && (*n.Peakrate == 0 || *n.Minburst == 0) {
+		return errors.New("peakrate and minburst must be positive")
 	}
 
 	return nil
@@ -175,8 +173,8 @@ func (n *NetworkCommand) validNetworkCommon() error {
 		return errors.Errorf("percent %s not valid", n.Percent)
 	}
 
-	if !utils.CheckPercent(n.Correlation) {
-		return errors.Errorf("correlation %s not valid", n.Correlation)
+	if n.Correlation == "" || !utils.CheckPercent(n.Correlation) {
+		return errors.Errorf("correlation %q not valid", n.Correlation)
 	}
 
 	if len(n.Device) == 0 {
@@ -237,9 +235,9 @@ func (n *NetworkCommand) validNetworkDNS() error {
 	return nil
 }
 
-func (n *NetworkCommand) validNetworkOccupied() error {
-	if len(n.Port) == 0 {
-		return errors.New("port is required")
+func validateNetworkPort(value string) error {
+	if port, err := strconv.ParseUint(value, 10, 16); err != nil || port == 0 {
+		return errors.New("port must be between 1 and 65535")
 	}
 	return nil
 }
@@ -283,8 +281,8 @@ func (n *NetworkCommand) validNetworkFlood() error {
 	if net.ParseIP(n.IPAddress) == nil {
 		return errors.New("flood requires a single IP address")
 	}
-	if port, err := strconv.ParseUint(n.Port, 10, 16); err != nil || port == 0 {
-		return errors.New("port must be between 1 and 65535")
+	if err := validateNetworkPort(n.Port); err != nil {
+		return err
 	}
 	if n.Parallel <= 0 {
 		return errors.New("parallel must be positive")
@@ -316,43 +314,13 @@ func (n *NetworkCommand) CompleteDefaults() {
 	if n.Action != NetworkFloodAction {
 		n.Parallel = 0
 	}
+	if n.Action != NetworkDelayAction {
+		n.Jitter = ""
+	}
 	switch n.Action {
-	case NetworkDelayAction:
-		n.setDefaultForNetworkDelay()
-	case NetworkLossAction:
-		n.setDefaultForNetworkLoss()
-	case NetworkDuplicateAction:
-		n.setDefaultForNetworkDuplicate()
-	case NetworkCorruptAction:
-		n.setDefaultForNetworkCorrupt()
-	}
-}
-
-func (n *NetworkCommand) setDefaultForNetworkDelay() {
-	if len(n.Jitter) == 0 {
-		n.Jitter = "0ms"
-	}
-
-	if len(n.Correlation) == 0 {
-		n.Correlation = "0"
-	}
-}
-
-func (n *NetworkCommand) setDefaultForNetworkLoss() {
-	if len(n.Correlation) == 0 {
-		n.Correlation = "0"
-	}
-}
-
-func (n *NetworkCommand) setDefaultForNetworkDuplicate() {
-	if len(n.Correlation) == 0 {
-		n.Correlation = "0"
-	}
-}
-
-func (n *NetworkCommand) setDefaultForNetworkCorrupt() {
-	if len(n.Correlation) == 0 {
-		n.Correlation = "0"
+	case NetworkDelayAction, NetworkLossAction, NetworkDuplicateAction, NetworkCorruptAction:
+	default:
+		n.Correlation = ""
 	}
 }
 
@@ -649,11 +617,10 @@ func (n *NetworkCommand) NeedAdditionalChains() bool {
 func NewNetworkCommand() *NetworkCommand {
 	return &NetworkCommand{
 		Kind: NetworkAttack,
-		// Set before JSON binding so an explicit zero can be rejected.
-		Parallel: 1,
-		BandwidthSpec: &BandwidthSpec{
-			Peakrate: new(uint64),
-			Minburst: new(uint32),
-		},
+		// Apply defaults before binding so explicit empty strings and zero reach validation.
+		Parallel:      1,
+		Jitter:        "0ms",
+		Correlation:   "0",
+		BandwidthSpec: &BandwidthSpec{},
 	}
 }

@@ -25,6 +25,8 @@ import (
 )
 
 const (
+	DefaultJVMPort = 9288
+
 	// jvm action
 	JVMLatencyAction   = "latency"
 	JVMExceptionAction = "exception"
@@ -295,14 +297,11 @@ func (j *JVMCommand) CompleteDefaults() {
 	if len(j.Name) == 0 {
 		j.Name = fmt.Sprintf("%s-%s-%s-%s", j.Class, j.Method, j.Action, utils.RandomStringWithCharset(5))
 	}
-
-	if j.Port == 0 {
-		j.Port = 9288
-	}
 }
 
 func NewJVMCommand() *JVMCommand {
 	return &JVMCommand{
-		Kind: JVMAttack,
+		Kind:          JVMAttack,
+		JVMCommonSpec: JVMCommonSpec{Port: DefaultJVMPort},
 	}
 }
