@@ -25,7 +25,9 @@ import (
 
 	"github.com/pingcap/errors"
 
+	"github.com/chaos-mesh/chaos-mesh/api/v1alpha1"
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
+	"github.com/chaos-mesh/chaos-mesh/pkg/netem"
 )
 
 // NetworkRuleChange is one experiment's delta, never a snapshot of other experiments.
@@ -351,34 +353,13 @@ type BandwidthSpec struct {
 	Minburst *uint32 `json:"minburst,omitempty"`
 }
 
-// ToTbf converts BandwidthSpec to *chaosdaemonpb.Tbf
-// Bandwidth action use TBF under the hood.
-// TBF stands for Token Bucket Filter, is a classful queueing discipline available
-// for traffic control with the tc command.
-// http://man7.org/linux/man-pages/man8/tc-tbf.8.html
+// ToTbf preserves the rate unit for both initial injection and replay.
+// tc interprets a bare number as bits per second.
 func (in *BandwidthSpec) ToTbf() (*pb.Tbf, error) {
-	// Rebuild saved rules with the original uint64 wraparound, even for rates
-	// that would now be rejected when creating a new experiment.
-	rate, err := convertUnitToBytes(in.Rate, false)
-	if err != nil {
-		return nil, err
-	}
-
-	tbf := &pb.Tbf{
-		Rate:   strconv.FormatUint(rate, 10),
-		Limit:  in.Limit,
-		Buffer: in.Buffer,
-	}
-
-	if in.Peakrate != nil && in.Minburst != nil {
-		tbf.PeakRate = *in.Peakrate
-		tbf.MinBurst = *in.Minburst
-	}
-
-	return tbf, nil
+	return netem.FromBandwidth((*v1alpha1.BandwidthSpec)(in))
 }
 
-func convertUnitToBytes(nu string, checkOverflow bool) (uint64, error) {
+func convertUnitToBytes(nu string) (uint64, error) {
 	// normalize input
 	s := strings.ToLower(strings.TrimSpace(nu))
 
@@ -394,7 +375,7 @@ func convertUnitToBytes(nu string, checkOverflow bool) (uint64, error) {
 
 			// convert unit to bytes
 			for j := 4 - i; j > 0; j-- {
-				if checkOverflow && n > math.MaxUint64/1024 {
+				if n > math.MaxUint64/1024 {
 					return 0, errors.New("bandwidth rate overflows uint64")
 				}
 				n *= 1024

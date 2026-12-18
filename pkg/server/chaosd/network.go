@@ -14,7 +14,6 @@
 package chaosd
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -25,7 +24,6 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -166,6 +164,23 @@ func (s *Server) replayRules(rows storedRules, exclude string) (networkRules, er
 	return networkRules{rows.chains.ToChains(), tcs}, nil
 }
 
+// Recheck the reservation under the network lock just before changing the host.
+func (s *Server) networkReservation(env Environment) (*core.Experiment, error) {
+	exp, err := s.expStore.FindByUid(context.Background(), env.AttackUid)
+	if err != nil {
+		return nil, err
+	}
+	expected := core.Created
+	if env.runUID != "" {
+		expected = core.Scheduled
+	}
+	// A queued run can outlive cancellation or a failed recovery.
+	if exp.ID != env.experimentID || exp.Status != expected || exp.NetworkPending || exp.NetworkRun != "" {
+		return nil, fmt.Errorf("experiment %s is no longer available for injection", env.AttackUid)
+	}
+	return exp, nil
+}
+
 func (s *Server) applyNetworkRules(attack *core.NetworkCommand, env Environment) error {
 	// Resolving hostnames must not block recovery of other experiments.
 	uid := env.AttackUid
@@ -203,17 +218,9 @@ func (s *Server) applyNetworkRules(attack *core.NetworkCommand, env Environment)
 	}
 	defer lock.Close()
 
-	exp, err := s.expStore.FindByUid(context.Background(), uid)
+	exp, err := s.networkReservation(env)
 	if err != nil {
 		return err
-	}
-	expected := core.Created
-	if env.runUID != "" {
-		expected = core.Scheduled
-	}
-	// A queued run can outlive cancellation or a failed recovery.
-	if exp.ID != env.experimentID || exp.Status != expected || exp.NetworkPending || exp.NetworkRun != "" {
-		return fmt.Errorf("experiment %s is no longer available for injection", uid)
 	}
 	rows, err := s.savedRules()
 	if err != nil {
@@ -229,6 +236,18 @@ func (s *Server) applyNetworkRules(attack *core.NetworkCommand, env Environment)
 	}
 	if err := validateTCDevices(after.tcs); err != nil {
 		return err
+	}
+	if newTC != nil && hasTCFilter(newTC) && len(before.tcs) > 0 {
+		sets, err := s.ipsetRule.List(context.Background())
+		if err != nil {
+			return err
+		}
+		if change.IPSet != nil {
+			sets = append(sets, change.IPSet)
+		}
+		if err := validateTCFilters(after.tcs, sets); err != nil {
+			return err
+		}
 	}
 	exp.NetworkRun = env.runUID
 	return s.changeNetworkRules(exp, ruleChange{before: before, after: after, delta: change, ipset: ipset})
@@ -318,7 +337,7 @@ func validateTCDevices(tcs []*pb.Tc) error {
 	// but iptables chains share a namespace. Reject collisions before flushing.
 	var filtered *pb.Tc
 	for _, tc := range tcs {
-		if tc.Ipset == "" && tc.Protocol == "" && tc.SourcePort == "" && tc.EgressPort == "" {
+		if !hasTCFilter(tc) {
 			continue
 		}
 		if filtered != nil && filtered.Device != tc.Device {
@@ -384,108 +403,6 @@ func newTCRule(attack *core.NetworkCommand, newTC *pb.Tc, uid string) (*core.TCR
 	}, nil
 }
 
-func (n networkAttack) applyDNS(attack *core.NetworkCommand, env Environment) error {
-	var err error
-	hosts := attack.NeedApplyEtcHosts()
-	if hosts {
-		// Linking fails if an earlier run still owns the backup.
-		backup := n.hostsPath + ".chaosd." + env.AttackUid
-		if err := os.Link(n.hostsPath, backup); err != nil {
-			return err
-		}
-		if err := os.Remove(n.hostsPath); err != nil {
-			return errors.Join(err, os.Remove(backup))
-		}
-		err = n.writeEtcHosts(attack, backup)
-	}
-	if err == nil && attack.NeedApplyDNSServer() {
-		err = env.Chaos.updateDNSServer(attack)
-	}
-	if err == nil || !hosts {
-		return err
-	}
-
-	if restoreErr := n.recoverEtcHosts(env.AttackUid); restoreErr != nil {
-		// Keep the UID reserved for manual recovery and stop further runs.
-		err = errors.Join(err, fmt.Errorf("could not restore hosts (%w), retry recovery with UID %s", restoreErr, env.AttackUid))
-		if env.runUID != "" {
-			err = errors.Join(err, env.Chaos.Cron.Remove(env.experimentID))
-		}
-		exp := &core.Experiment{ID: env.experimentID, Status: core.Error, Message: err.Error(), NetworkPending: true}
-		err = errors.Join(err, env.Chaos.expStore.SaveNetwork(context.Background(), exp, nil))
-	}
-	return err
-}
-
-func (n networkAttack) writeEtcHosts(attack *core.NetworkCommand, backup string) error {
-	fd, err := os.OpenFile(n.hostsPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
-	if err != nil {
-		return perrors.WithStack(err)
-	}
-	defer func() {
-		if err := fd.Close(); err != nil {
-			log.Error("Error closing file: %s\n", zap.Error(err))
-		}
-	}()
-
-	fileBytes, err := os.ReadFile(backup) // #nosec
-	if err != nil {
-		return perrors.WithStack(err)
-	}
-
-	lines := strings.Split(string(fileBytes), "\n")
-
-	// Filter out the line of the hostname in /etc/hosts
-	// example:
-	// 10.86.33.102    qunarzz.com     q.qunarzz.com   common.qunarzz.com
-	// 127.0.0.1       localhost
-	needle := "^(\\d{1,3})(\\.\\d{1,3}){3}.*\\b" + attack.DNSDomainName + "\\b.*"
-	re, err := regexp.Compile(needle)
-	if err != nil {
-		return perrors.WithStack(err)
-	}
-
-	// match IP address, eg: 127.0.0.1
-	reIP, err := regexp.Compile(`^(\d{1,3})(\.\d{1,3}){3}`)
-	if err != nil {
-		return perrors.WithStack(err)
-	}
-
-	w := bufio.NewWriter(fd)
-
-	newFlag := true
-	// if match one line, then replace it.
-	for _, line := range lines {
-		match := re.MatchString(line)
-		if match {
-			line = reIP.ReplaceAllString(line, attack.DNSIp)
-			newFlag = false
-		}
-		line = line + "\n"
-		_, err := w.WriteString(line)
-		if err != nil {
-			return perrors.WithStack(err)
-		}
-	}
-	// if not match any, then add a new line.
-	if newFlag {
-		_, err := w.WriteString(attack.DNSIp + "\t" + attack.DNSDomainName + "\n")
-		if err != nil {
-			return perrors.WithStack(err)
-		}
-	}
-
-	err = w.Flush()
-	if err != nil {
-		return perrors.WithStack(err)
-	}
-	err = fd.Sync()
-	if err != nil {
-		return perrors.WithStack(err)
-	}
-	return nil
-}
-
 func (s *Server) applyFlood(attack *core.NetworkCommand) error {
 	seconds, err := attack.IperfDuration()
 	if err != nil {
@@ -516,6 +433,9 @@ func (s *Server) applyFlood(attack *core.NetworkCommand) error {
 }
 
 func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
+	if exp.ManagesNetworkState() {
+		return n.recoverNetwork(env.Chaos, &exp, env.runUID)
+	}
 	config, err := exp.GetRequestCommand()
 	if err != nil {
 		return err
@@ -523,32 +443,8 @@ func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
 	attack := config.(*core.NetworkCommand)
 
 	switch attack.Action {
-	case core.NetworkDNSAction:
-		// A failed DNS update left only the hosts backup to restore.
-		if exp.NetworkPending {
-			return n.recoverEtcHosts(env.AttackUid)
-		}
-		// v1.0 serialized the Go field names. Read those only for recovery,
-		// without applying defaults to either snapshot format.
-		if !attack.NeedApplyEtcHosts() && !attack.NeedApplyDNSServer() {
-			var legacy struct{ DNSServer, DNSHost, DNSIP string }
-			if err := json.Unmarshal([]byte(exp.RecoverCommand), &legacy); err != nil {
-				return err
-			}
-			attack.DNSServer, attack.DNSDomainName, attack.DNSIp = legacy.DNSServer, legacy.DNSHost, legacy.DNSIP
-		}
-		if attack.NeedApplyEtcHosts() {
-			if err := n.recoverEtcHosts(env.AttackUid); err != nil {
-				return perrors.WithStack(err)
-			}
-		}
-		if attack.NeedApplyDNSServer() {
-			return env.Chaos.recoverDNSServer(attack)
-		}
 	case core.NetworkPortOccupiedAction:
 		return env.Chaos.recoverPortOccupied(attack, env.AttackUid)
-	case core.NetworkDelayAction, core.NetworkLossAction, core.NetworkCorruptAction, core.NetworkDuplicateAction, core.NetworkPartitionAction, core.NetworkBandwidthAction:
-		return env.Chaos.recoverNetworkRules(&exp, env.runUID)
 	case core.NetworkNICDownAction:
 		return env.Chaos.recoverNICDown(attack)
 	case core.NetworkFloodAction:
@@ -557,7 +453,7 @@ func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
 	return nil
 }
 
-func (s *Server) recoverNetworkRules(request *core.Experiment, runUID string) (err error) {
+func (n networkAttack) recoverNetwork(s *Server, request *core.Experiment, runUID string) (err error) {
 	lock, err := s.lockNetworkRules()
 	if err != nil {
 		return err
@@ -609,13 +505,17 @@ func (s *Server) recoverNetworkRules(request *core.Experiment, runUID string) (e
 				exp.Status = core.Destroyed
 				return s.expStore.SaveNetwork(ctx, exp, nil)
 			}
-		} else if !exp.NetworkPending && exp.Status != core.Success && !canRetryNetworkRollback(exp) {
+		} else if !exp.NetworkPending && exp.Status != core.Success {
 			return fmt.Errorf("can not recover %s experiment", exp.Status)
 		}
 		if scheduled {
 			// A retry after an interrupted run terminates the canceled schedule.
 			exp.Status = core.Error
 		}
+	}
+
+	if exp.Action == core.NetworkDNSAction {
+		return n.restoreDNS(s, exp)
 	}
 
 	rows, err := s.savedRules()
@@ -832,10 +732,6 @@ func (s *Server) recoverPortOccupied(attack *core.NetworkCommand, _ string) erro
 		return err
 	}
 	return nil
-}
-
-func (n networkAttack) recoverEtcHosts(uid string) error {
-	return os.Rename(n.hostsPath+".chaosd."+uid, n.hostsPath)
 }
 
 func (s *Server) recoverNICDown(attack *core.NetworkCommand) error {

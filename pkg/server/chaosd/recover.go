@@ -34,16 +34,8 @@ func (s *Server) RecoverAttack(uid string) error {
 		return perr.Errorf("experiment %s not found", uid)
 	}
 
-	if exp.UsesNetworkRules() || canRetryNetworkRollback(exp) {
-		return s.recoverNetworkRules(exp, "")
-	}
-
-	if exp.Kind == core.NetworkAttack && exp.Action == core.NetworkDNSAction && exp.NetworkPending {
-		if err := NetworkAttack.Recover(*exp, s.newEnvironment(uid)); err != nil {
-			return err
-		}
-		exp.Status, exp.Message, exp.NetworkPending = core.Destroyed, "", false
-		return s.expStore.SaveNetwork(context.Background(), exp, nil)
+	if exp.ManagesNetworkState() {
+		return NetworkAttack.Recover(*exp, s.newEnvironment(uid))
 	}
 
 	if exp.Status == core.Destroyed {
@@ -107,16 +99,4 @@ func (s *Server) RecoverAttack(uid string) error {
 		return perr.WithStack(err)
 	}
 	return nil
-}
-
-func canRetryNetworkRollback(exp *core.Experiment) bool {
-	if exp.Status != core.Error || exp.Kind != core.NetworkAttack {
-		return false
-	}
-	options, err := exp.GetRequestCommand()
-	if err != nil {
-		return false
-	}
-	cmd := options.(*core.NetworkCommand)
-	return cmd.RollbackFailed && (cmd.NeedApplyTC() || cmd.Action == core.NetworkPartitionAction)
 }

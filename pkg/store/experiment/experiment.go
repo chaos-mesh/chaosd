@@ -16,7 +16,6 @@ package experiment
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	perr "github.com/pkg/errors"
@@ -170,13 +169,6 @@ func (e *experimentStore) CreateIfAvailable(ctx context.Context, exp *core.Exper
 			if previous.NetworkPending || previous.NetworkRun != "" ||
 				previous.Status == core.Created || previous.Status == core.Scheduled || previous.Status == core.Success {
 				return conflict
-			}
-			// Older failed rollbacks only marked the recovery snapshot.
-			if previous.Kind == core.NetworkAttack && previous.Status == core.Error {
-				var cmd core.NetworkCommand
-				if json.Unmarshal([]byte(previous.RecoverCommand), &cmd) == nil && cmd.RollbackFailed {
-					return conflict
-				}
 			}
 		}
 		// Rule rows are keyed by UID and can outlive their parent (e.g. a canceled schedule).

@@ -83,7 +83,6 @@ func TestNetworkUIDOwnership(t *testing.T) {
 
 	for _, row := range []any{
 		&core.Experiment{Uid: "scheduled", Kind: core.NetworkAttack, Status: core.Scheduled},
-		&core.Experiment{Uid: "rollback", Kind: core.NetworkAttack, Status: core.Error, RecoverCommand: `{"action":"partition","rollback-failed":true}`},
 		&core.Experiment{Uid: "pending", Kind: core.NetworkAttack, Status: core.Error, NetworkPending: true},
 		&core.Experiment{Uid: "timer", Kind: core.NetworkAttack, Status: core.Destroyed, NetworkRun: "running"},
 		&core.Experiment{Uid: "other", Kind: core.StressAttack, Status: core.Success},
@@ -91,7 +90,7 @@ func TestNetworkUIDOwnership(t *testing.T) {
 	} {
 		require.NoError(t, store.db.Create(row).Error)
 	}
-	for _, uid := range []string{"rollback", "pending", "timer", "other", "set", "chains", "tc"} {
+	for _, uid := range []string{"pending", "timer", "other", "set", "chains", "tc"} {
 		require.ErrorContains(t, store.CreateIfAvailable(ctx, partition(uid)), "already in use", uid)
 	}
 	otherKind := &core.Experiment{Uid: "scheduled", Kind: core.StressAttack, Status: core.Created}

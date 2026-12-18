@@ -196,8 +196,7 @@ func TestNetworkDNS(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := &recordingDaemon{}
-			s := newRunTestServer(t)
-			s.svr = d
+			s, _ := openNetworkServer(t, filepath.Join(t.TempDir(), "dns.db"), d)
 			attack := networkAttack{hostsPath: filepath.Join(t.TempDir(), "hosts")}
 			const original = "127.0.0.1 localhost\n"
 			require.NoError(t, os.WriteFile(attack.hostsPath, []byte(original), 0600))
@@ -295,10 +294,11 @@ func TestNetworkDNSRollback(t *testing.T) {
 
 func TestNetworkDNSLegacyRecovery(t *testing.T) {
 	// v1.0 stored the exported Go field names before DNS received JSON tags.
-	exp := core.Experiment{Kind: core.NetworkAttack, Uid: uuid.NewString(),
+	exp := core.Experiment{Kind: core.NetworkAttack, Uid: uuid.NewString(), Action: core.NetworkDNSAction, Status: core.Success,
 		RecoverCommand: `{"action":"dns","kind":"network","DNSServer":"123.123.123.123","DNSHost":"example.test","DNSIp":"192.0.2.1"}`}
 	d := &recordingDaemon{}
-	s := &Server{svr: d}
+	s, _ := openNetworkServer(t, filepath.Join(t.TempDir(), "dns.db"), d)
+	require.NoError(t, s.expStore.Set(t.Context(), &exp))
 	attack := networkAttack{hostsPath: filepath.Join(t.TempDir(), "hosts")}
 	require.NoError(t, os.WriteFile(attack.hostsPath+".chaosd."+exp.Uid, []byte("original"), 0600))
 	require.NoError(t, attack.Recover(exp, s.newEnvironment(exp.Uid)))

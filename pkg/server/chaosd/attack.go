@@ -76,7 +76,7 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 	}
 	// Serialize network schedule registration through the final status write.
 	// Cancellation must not release a UID while its cron job is being registered.
-	if exp.UsesNetworkRules() && options.Cron() != "" {
+	if exp.ManagesNetworkState() && options.Cron() != "" {
 		lock, lockErr := s.lockNetworkRules()
 		if lockErr != nil {
 			return uid, lockErr
@@ -96,7 +96,7 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 		}
 
 		// The network transaction has already committed the immediate result.
-		if _, ok := attackType.(networkAttack); ok && options.Cron() == "" && exp.UsesNetworkRules() {
+		if _, ok := attackType.(networkAttack); ok && options.Cron() == "" && exp.ManagesNetworkState() {
 			return
 		}
 		var newStatus string
@@ -106,7 +106,7 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 			newStatus = core.Success
 		}
 		if updateErr := s.expStore.UpdateByID(context.Background(), exp.ID, newStatus, "", options.RecoverData()); updateErr != nil {
-			if newStatus == core.Scheduled && exp.UsesNetworkRules() {
+			if newStatus == core.Scheduled && exp.ManagesNetworkState() {
 				err = errors.Join(updateErr, s.Cron.Remove(exp.ID),
 					s.expStore.UpdateByID(context.Background(), exp.ID, core.Error, updateErr.Error(), options.RecoverData()))
 				return
@@ -165,7 +165,7 @@ func scheduledRunFuncs(attackType AttackType, exp *core.Experiment, env Environm
 					Status: exp.Status, Message: exp.Message, Kind: exp.Kind, Action: exp.Action,
 					RecoverCommand: run.RecoverCommand, LaunchMode: exp.LaunchMode,
 				}, runEnv)
-				if err != nil && exp.UsesNetworkRules() {
+				if err != nil && exp.ManagesNetworkState() {
 					return errors.Join(err, env.Chaos.Cron.Remove(exp.ID))
 				}
 				return err
