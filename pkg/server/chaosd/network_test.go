@@ -138,6 +138,7 @@ type recordingDaemon struct {
 	failTC int
 	dns    []*pb.SetDNSServerRequest
 	chains []*pb.Chain
+	sets   map[string][]string
 	tcs    []*pb.Tc
 }
 
@@ -146,7 +147,16 @@ func (d *recordingDaemon) SetDNSServer(_ context.Context, req *pb.SetDNSServerRe
 	return &emptypb.Empty{}, nil
 }
 
-func (*recordingDaemon) FlushIPSets(context.Context, *pb.IPSetsRequest) (*emptypb.Empty, error) {
+func (d *recordingDaemon) FlushIPSets(_ context.Context, req *pb.IPSetsRequest) (*emptypb.Empty, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.sets == nil {
+		d.sets = make(map[string][]string)
+	}
+	// The daemon replaces the contents of a set with the same name.
+	for _, set := range req.Ipsets {
+		d.sets[set.Name] = set.Cidrs
+	}
 	return &emptypb.Empty{}, nil
 }
 
@@ -274,6 +284,8 @@ func TestNetworkReplay(t *testing.T) {
 
 			a := core.NewNetworkCommand()
 			a.Action, a.Direction, a.Device = core.NetworkPartitionAction, "both", "test1"
+			// The two experiments differ only in the last digit of their UIDs.
+			a.UID = "12345678-1234-4abc-8000-000000000001"
 			a.IPAddress, a.IPProtocol, a.AcceptTCPFlags = "192.0.2.1", "tcp", "SYN,ACK SYN"
 			uid := start(a)
 			chains := d.chains
@@ -281,7 +293,16 @@ func TestNetworkReplay(t *testing.T) {
 			require.Equal(t, "ACCEPT", chains[0].Target)
 			require.Equal(t, "DROP", chains[1].Target)
 			if tc.legacy {
-				// Retain only columns from before rule replay and recovery intents.
+				// Recreate the original set name as well as the legacy schema.
+				oldName := "chaos-" + uid[:16]
+				name := chains[0].Ipsets[0]
+				d.sets[oldName] = d.sets[name]
+				delete(d.sets, name)
+				for _, chain := range chains {
+					chain.Ipsets = []string{oldName}
+				}
+				require.NoError(t, db.Model(&core.IPSetRule{}).Where("experiment = ?", uid).Update("name", oldName).Error)
+				require.NoError(t, db.Model(&core.IptablesRule{}).Where("experiment = ?", uid).Update("IPSets", oldName).Error)
 				for _, col := range []string{"network_pending", "network_run"} {
 					require.NoError(t, db.Exec("ALTER TABLE experiments DROP COLUMN "+col).Error)
 				}
@@ -301,11 +322,15 @@ func TestNetworkReplay(t *testing.T) {
 
 			b := core.NewNetworkCommand()
 			b.Action, b.Device, b.Latency = core.NetworkDelayAction, "test1", "10ms"
+			b.UID, b.IPAddress = "12345678-1234-4abc-8000-000000000002", "192.0.2.2"
 			b.IPProtocol, b.SourcePort, b.EgressPort = "tcp", "8080", "443"
 			bid := start(b)
 			assert.Equal(t, chains, d.chains)
 			require.Len(t, d.tcs, 1)
 			delay := d.tcs[0]
+			assert.Equal(t, []string{"192.0.2.1/32"}, d.sets[d.chains[0].Ipsets[0]])
+			assert.Equal(t, []string{"192.0.2.2/32"}, d.sets[delay.Ipset])
+			assert.LessOrEqual(t, len(delay.Ipset+"old"), 31)
 
 			c := core.NewNetworkCommand()
 			c.Action, c.Device, c.Percent = core.NetworkLossAction, tc.device, "1"
@@ -327,6 +352,7 @@ func TestNetworkReplay(t *testing.T) {
 
 			require.NoError(t, s.RecoverAttack(bid))
 			assert.Equal(t, chains, d.chains)
+			assert.Equal(t, []string{"192.0.2.1/32"}, d.sets[d.chains[0].Ipsets[0]])
 			require.Empty(t, d.tcs)
 			require.NoError(t, s.RecoverAttack(uid))
 			require.Empty(t, d.chains)

@@ -17,6 +17,8 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -98,10 +100,13 @@ func (n networkAttack) Attack(options core.AttackConfig, env Environment) error 
 }
 
 func ipsetName(attack *core.NetworkCommand, uid string) string {
-	if attack.NeedApplyIPSet() {
-		return fmt.Sprintf("chaos-%.16s", uid)
+	if !attack.NeedApplyIPSet() {
+		return ""
 	}
-	return ""
+	// Hash the full UID as stored. Reserve three of ipset's 31 bytes for
+	// the daemon's "old" suffix when it swaps a set into place.
+	sum := sha256.Sum256([]byte(uid))
+	return "chaos-" + base64.RawURLEncoding.EncodeToString(sum[:16])
 }
 
 // Use separate open file descriptions so the same lock covers HTTP requests,
@@ -264,7 +269,11 @@ func (s *Server) restoreLegacyChains(uid string, rows core.IptablesRuleList) err
 	if !ok || !cmd.NeedAdditionalChains() || cmd.Device == "" {
 		return errors.New("missing network configuration")
 	}
-	ipset := ipsetName(cmd, uid)
+	// Chains without a saved target predate full-UID set names.
+	var ipset string
+	if cmd.NeedApplyIPSet() {
+		ipset = fmt.Sprintf("chaos-%.16s", uid)
+	}
 	chains, err := cmd.AdditionalChain(ipset, cmd.Device, uid)
 	if err != nil {
 		return err
@@ -566,6 +575,12 @@ func (s *Server) recoverNetworkRules(request *core.Experiment, runUID string) (e
 			}
 		}()
 	} else {
+		// A rule change records its intent under this lock before touching
+		// the host. A reservation alone can be canceled without replaying rules.
+		if exp.Status == core.Created && !exp.NetworkPending && exp.NetworkRun == "" {
+			exp.Status = core.Destroyed
+			return s.expStore.SaveNetwork(ctx, exp, nil)
+		}
 		scheduled := exp.Status == core.Scheduled
 		if scheduled {
 			if err := s.Cron.Remove(exp.ID); err != nil {

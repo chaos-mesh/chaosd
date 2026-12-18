@@ -140,6 +140,7 @@ func TestNetworkRetryAfterWriteFailure(t *testing.T) {
 	exp, err := s.expStore.FindByUid(t.Context(), uid)
 	require.NoError(t, err)
 	require.Equal(t, core.Destroyed, exp.Status)
+	require.False(t, exp.NetworkPending)
 }
 
 func TestNetworkIntentRequired(t *testing.T) {

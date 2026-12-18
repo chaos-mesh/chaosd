@@ -18,8 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - Network `dns` changes and restores the system resolver only when `dns-server` is supplied. Specify a server, a `dns-domain-name` and `dns-ip` pair, or both. To reproduce the old default, explicitly set `dns-server` to `123.123.123.123`.
-- Starting or recovering a network experiment preserves active TCP exceptions, rule order and interface selection. Chaosd stops before replacing rules if legacy chains cannot be matched to their experiment or if filtered traffic control rules would overwrite each other across interfaces.
-- The CLI, HTTP service and scheduled jobs serialize network rule changes without holding up recovery during DNS lookups. Chaosd rejects reuse of an active network experiment UID.
+- Starting or recovering a network experiment preserves active TCP exceptions, rule order and interface selection. Experiments with UUIDs that share a prefix keep separate target IP sets. Chaosd stops before replacing rules if legacy chains cannot be matched to their experiment or if filtered traffic control rules would overwrite each other across interfaces.
+- The CLI, HTTP service and scheduled jobs serialize network rule changes without holding up recovery during DNS lookups. Chaosd rejects reuse of an active network experiment UID. If a partition or traffic control experiment is interrupted before it applies any rules, `chaosd recover <UID>` releases its ID without changing the host.
 - If applying or removing network rules fails, Chaosd attempts to restore the previous rules. Failed recovery stops future runs of that schedule. Retry recovery with the original UID, including after a restart.
 - Keep CLI defaults local to each action. Kafka `fill` defaults to 4096-byte messages and accepts `--config`. Network `down` requires its own duration and `delay` no longer inherits the partition direction.
 - Default network `flood` to one parallel stream in the API. Timed floods require at least 10 ms. Immediate floods still allow `0` for an unlimited run. Validate iperf rates separately from bandwidth limits, and require `peakrate` and `minburst` together.

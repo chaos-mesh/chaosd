@@ -120,6 +120,40 @@ func TestNetworkCancelDuringRun(t *testing.T) {
 	require.Len(t, d.chains, 2)
 }
 
+func TestNetworkInterruptedReservation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "network.db")
+	d := &recordingDaemon{}
+	s, db := openNetworkServer(t, path, d)
+	cmd := testPartition()
+	cmd.UID = uuid.NewString()
+	exp := &core.Experiment{
+		Uid: cmd.UID, Kind: core.NetworkAttack, Action: cmd.Action,
+		Status: core.Created, RecoverCommand: cmd.RecoverData(), LaunchMode: core.CommandMode,
+	}
+	// The CLI exited after reserving the UID but before touching the host.
+	require.NoError(t, s.expStore.CreateIfAvailable(t.Context(), exp))
+	conn, err := db.DB()
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+
+	s, _ = openNetworkServer(t, path, d)
+	s.svr = nil // Releasing the reservation must not rewrite live rules.
+	require.NoError(t, s.RecoverAttack(cmd.UID))
+	previous, err := s.expStore.FindByUid(t.Context(), cmd.UID)
+	require.NoError(t, err)
+	require.Equal(t, core.Destroyed, previous.Status)
+
+	// An in-flight worker must not inject after cancellation or UID reuse.
+	env := s.newEnvironment(cmd.UID)
+	env.experimentID = exp.ID
+	require.Error(t, NetworkAttack.Attack(cmd, env))
+	s.svr = d
+	_, err = s.ExecuteAttack(NetworkAttack, cmd, core.ServerMode)
+	require.NoError(t, err)
+	require.Error(t, NetworkAttack.Attack(cmd, env))
+	require.Len(t, d.chains, 2)
+}
+
 func TestNetworkActiveUID(t *testing.T) {
 	d := &recordingDaemon{}
 	s, _ := openNetworkServer(t, filepath.Join(t.TempDir(), "network.db"), d)

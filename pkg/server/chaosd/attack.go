@@ -74,6 +74,15 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 		RecoverCommand: options.RecoverData(),
 		LaunchMode:     launchMode,
 	}
+	// Serialize network schedule registration through the final status write.
+	// Cancellation must not release a UID while its cron job is being registered.
+	if exp.UsesNetworkRules() && options.Cron() != "" {
+		lock, lockErr := s.lockNetworkRules()
+		if lockErr != nil {
+			return uid, lockErr
+		}
+		defer lock.Close()
+	}
 	if err = s.expStore.CreateIfAvailable(context.Background(), exp); err != nil {
 		return uid, err
 	}
