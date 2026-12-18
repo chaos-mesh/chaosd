@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/emptypb"
 
@@ -123,7 +124,7 @@ func TestNetworkActiveUID(t *testing.T) {
 	d := &recordingDaemon{}
 	s, _ := openNetworkServer(t, filepath.Join(t.TempDir(), "network.db"), d)
 	a := testPartition()
-	a.UID = "user-specified"
+	a.UID = uuid.NewString()
 	uid, err := s.ExecuteAttack(NetworkAttack, a, core.CommandMode)
 	require.NoError(t, err)
 	first, err := s.expStore.FindByUid(t.Context(), uid)

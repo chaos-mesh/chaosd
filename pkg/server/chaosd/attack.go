@@ -62,6 +62,8 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 	uid = options.GetUID()
 	if len(uid) == 0 {
 		uid = uuid.New().String()
+	} else if err := core.ValidateExperimentUID(uid); err != nil {
+		return "", err
 	}
 
 	exp := &core.Experiment{

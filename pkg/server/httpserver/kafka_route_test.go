@@ -23,6 +23,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/server/utils"
@@ -89,7 +91,7 @@ func TestKafkaAttackRoute(t *testing.T) {
 		{"io", fmt.Sprintf(`"host":"broker","port":9092,"configFile":%q,"nonReadable":true`, config)},
 	} {
 		t.Run(tt.action, func(t *testing.T) {
-			uid := "kafka-" + tt.action
+			uid := uuid.NewString()
 			body := fmt.Sprintf(`{"uid":%q,"topic":"orders","action":%q,%s}`, uid, tt.action, tt.fields)
 			before := attack.calls
 			response := requestAttack(t, router, http.MethodPost, "/api/attack/kafka", body, http.StatusOK)

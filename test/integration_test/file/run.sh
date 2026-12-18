@@ -23,14 +23,15 @@ bin_path=../../../bin
 chaos_test_file="/tmp/chaos-test"
 
 echo "create file"
-${bin_path}/chaosd attack file create --file-name ${chaos_test_file} --uid 12345
+uid=$(</proc/sys/kernel/random/uuid)
+${bin_path}/chaosd attack file create --file-name ${chaos_test_file} --uid "$uid"
 
 if [[ ! (-e ${chaos_test_file}) ]]; then
     echo "${chaos_test_file} not exists"
     exit 1
 fi
 
-${bin_path}/chaosd recover 12345
+${bin_path}/chaosd recover "$uid"
 
 if [[ (-e ${chaos_test_file}) ]]; then
     echo "${chaos_test_file} exists after recover"
@@ -38,14 +39,15 @@ if [[ (-e ${chaos_test_file}) ]]; then
 fi
 
 echo "create directory"
-${bin_path}/chaosd attack file create --dir-name ${chaos_test_file} --uid 12345
+uid=$(</proc/sys/kernel/random/uuid)
+${bin_path}/chaosd attack file create --dir-name ${chaos_test_file} --uid "$uid"
 
 if [[ ! (-e ${chaos_test_file}) ]]; then
     echo "${chaos_test_file} not exists"
     exit 1
 fi
 
-${bin_path}/chaosd recover 12345
+${bin_path}/chaosd recover "$uid"
 
 if [[ (-e ${chaos_test_file}) ]]; then
     echo "${chaos_test_file} exists after recover"
@@ -54,14 +56,15 @@ fi
 
 echo "delete file"
 touch ${chaos_test_file}
-${bin_path}/chaosd attack file delete --dir-name ${chaos_test_file} --uid 12345
+uid=$(</proc/sys/kernel/random/uuid)
+${bin_path}/chaosd attack file delete --dir-name ${chaos_test_file} --uid "$uid"
 
 if [[ (-e ${chaos_test_file}) ]]; then
     echo "${chaos_test_file} exists after delete"
     exit 1
 fi
 
-${bin_path}/chaosd recover 12345
+${bin_path}/chaosd recover "$uid"
 
 if [[ ! (-e ${chaos_test_file}) ]]; then
     echo "${chaos_test_file} not exists after recover"
@@ -72,7 +75,8 @@ fi
 echo "append file"
 touch ${chaos_test_file}
 
-${bin_path}/chaosd attack file append --file-name ${chaos_test_file} --data "chaos-mesh" --count 5 --uid 12345
+uid=$(</proc/sys/kernel/random/uuid)
+${bin_path}/chaosd attack file append --file-name ${chaos_test_file} --data "chaos-mesh" --count 5 --uid "$uid"
 
 num=`cat ${chaos_test_file} | grep "chaos-mesh" | wc -l`
 if [[ ${num} -ne 5 ]]; then
@@ -80,7 +84,7 @@ if [[ ${num} -ne 5 ]]; then
     exit 1
 fi
 
-${bin_path}/chaosd recover 12345
+${bin_path}/chaosd recover "$uid"
 num=`cat ${chaos_test_file} | grep "chaos-mesh" | wc -l`
 if [[ ${num} -ne 0 ]]; then
     echo "recover append file failed"
@@ -88,7 +92,8 @@ if [[ ${num} -ne 0 ]]; then
 fi
 
 echo "modify file"
-${bin_path}/chaosd attack file modify --file-name ${chaos_test_file} --privilege 777 --uid 12345
+uid=$(</proc/sys/kernel/random/uuid)
+${bin_path}/chaosd attack file modify --file-name ${chaos_test_file} --privilege 777 --uid "$uid"
 
 privilege=`stat -c %a ${chaos_test_file}`
 if [[ ${privilege} -ne 777 ]]; then
@@ -96,7 +101,7 @@ if [[ ${privilege} -ne 777 ]]; then
     exit 1
 fi
 
-${bin_path}/chaosd recover 12345
+${bin_path}/chaosd recover "$uid"
 privilege=`stat -c %a ${chaos_test_file}`
 if [[ ${privilege} == 777 ]]; then
     echo "recover modify file failed"
@@ -105,7 +110,8 @@ fi
 
 echo "rename file"
 
-${bin_path}/chaosd attack file rename --source-file ${chaos_test_file} --dest-file ${chaos_test_file}-bak --uid 12345
+uid=$(</proc/sys/kernel/random/uuid)
+${bin_path}/chaosd attack file rename --source-file ${chaos_test_file} --dest-file ${chaos_test_file}-bak --uid "$uid"
 if [[ (-e ${chaos_test_file}) ]]; then
     echo "${chaos_test_file} exists after rename"
     exit 1
@@ -116,7 +122,7 @@ if [[ ! (-e ${chaos_test_file}-bak) ]]; then
     exit 1
 fi
 
-${bin_path}/chaosd recover 12345
+${bin_path}/chaosd recover "$uid"
 
 if [[ ! (-e ${chaos_test_file}) ]]; then
     echo "${chaos_test_file} not exists after recover"

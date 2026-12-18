@@ -26,6 +26,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
@@ -106,18 +107,19 @@ func TestRecoverAttackRouteRepeated(t *testing.T) {
 	t.Cleanup(func() { chaosd.FileAttack = original })
 	router, store := newAttackRouter(t)
 
+	uid := uuid.NewString()
 	requestAttack(t, router, http.MethodPost, "/api/attack/file",
-		`{"uid":"file-repeat","action":"modify","file-name":"modified","privilege":600}`, http.StatusOK)
+		fmt.Sprintf(`{"uid":%q,"action":"modify","file-name":"modified","privilege":600}`, uid), http.StatusOK)
 	for range 2 {
-		response := requestAttack(t, router, http.MethodDelete, "/api/attack/file-repeat", "", http.StatusOK)
+		response := requestAttack(t, router, http.MethodDelete, "/api/attack/"+uid, "", http.StatusOK)
 		var result utils.Response
 		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 			t.Fatal(err)
 		}
-		if result != *utils.RecoverSuccessResponse("file-repeat") {
+		if result != *utils.RecoverSuccessResponse(uid) {
 			t.Fatalf("unexpected recovery response: %+v", result)
 		}
-		exp, err := store.FindByUid(context.Background(), "file-repeat")
+		exp, err := store.FindByUid(context.Background(), uid)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -141,21 +143,23 @@ func TestFileAttackRoute(t *testing.T) {
 		t.Fatalf("invalid request reached file attack: %+v", attack.delivered)
 	}
 
+	appendUID := uuid.NewString()
 	response := requestAttack(t, router, http.MethodPost, "/api/attack/file",
-		`{"uid":"file-append","kind":"process","action":"append","file-name":"appended","data":"tail"}`, http.StatusOK)
+		fmt.Sprintf(`{"uid":%q,"kind":"process","action":"append","file-name":"appended","data":"tail"}`, appendUID), http.StatusOK)
 	var result utils.Response
 	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.UID != "file-append" || attack.delivered.Kind != core.FileAttack || attack.delivered.Count != 1 {
+	if result.UID != appendUID || attack.delivered.Kind != core.FileAttack || attack.delivered.Count != 1 {
 		t.Fatalf("UID = %q, delivered = %#v", result.UID, attack.delivered)
 	}
 
+	modifyUID := uuid.NewString()
 	requestAttack(t, router, http.MethodPost, "/api/attack/file",
-		`{"uid":"file-modify","action":"modify","file-name":"modified","privilege":600}`, http.StatusOK)
-	requestAttack(t, router, http.MethodDelete, "/api/attack/file-modify", "", http.StatusOK)
+		fmt.Sprintf(`{"uid":%q,"action":"modify","file-name":"modified","privilege":600}`, modifyUID), http.StatusOK)
+	requestAttack(t, router, http.MethodDelete, "/api/attack/"+modifyUID, "", http.StatusOK)
 	recovered := attack.recovered
-	if recovered.UID != "file-modify" || recovered.Kind != core.FileAttack || recovered.Action != core.FileModifyPrivilegeAction ||
+	if recovered.UID != modifyUID || recovered.Kind != core.FileAttack || recovered.Action != core.FileModifyPrivilegeAction ||
 		recovered.FileName != "modified" || recovered.Privilege != 600 || recovered.OriginPrivilege != 640 {
 		t.Fatalf("recovery received wrong file command: %#v", recovered)
 	}
@@ -192,10 +196,14 @@ func TestHostAttackRoute(t *testing.T) {
 		t.Fatalf("invalid request invoked host actions: %v", host.actions)
 	}
 
-	for _, action := range []string{core.HostShutdownAction, core.HostRebootAction} {
+	rebootUID := uuid.NewString()
+	for _, tc := range []struct{ action, uid string }{
+		{core.HostShutdownAction, uuid.NewString()},
+		{core.HostRebootAction, rebootUID},
+	} {
+		action, uid := tc.action, tc.uid
 		t.Run(action, func(t *testing.T) {
 			host.actions = nil
-			uid := "host-" + action
 			body := fmt.Sprintf(`{"action":%q,"uid":%q,"kind":"process"}`, action, uid)
 			response := requestAttack(t, router, http.MethodPost, "/api/attack/host", body, http.StatusOK)
 			var result utils.Response
@@ -215,11 +223,11 @@ func TestHostAttackRoute(t *testing.T) {
 		})
 	}
 
-	response := requestAttack(t, router, http.MethodDelete, "/api/attack/host-reboot", "", http.StatusInternalServerError)
+	response := requestAttack(t, router, http.MethodDelete, "/api/attack/"+rebootUID, "", http.StatusInternalServerError)
 	if !strings.Contains(response.Body.String(), "non_recoverable_attack") {
 		t.Fatalf("missing non-recoverable error: %s", response.Body.String())
 	}
-	exp, err := store.FindByUid(context.Background(), "host-reboot")
+	exp, err := store.FindByUid(context.Background(), rebootUID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +237,7 @@ func TestHostAttackRoute(t *testing.T) {
 
 	host.err = errors.New("host backend failed")
 	requestAttack(t, router, http.MethodPost, "/api/attack/host",
-		`{"uid":"host-error","action":"shutdown"}`, http.StatusInternalServerError)
+		fmt.Sprintf(`{"uid":%q,"action":"shutdown"}`, uuid.NewString()), http.StatusInternalServerError)
 }
 
 type stressRouteAttack struct {
@@ -395,7 +403,7 @@ func TestAttackInputRoutes(t *testing.T) {
 
 func TestNetworkUIDConflict(t *testing.T) {
 	router, _ := newAttackRouter(t)
-	const body = `{"uid":"scheduled-delay","action":"delay","device":"test0","latency":"10ms","schedule":"@every 1h","duration":"1m"}`
+	body := fmt.Sprintf(`{"uid":%q,"action":"delay","device":"test0","latency":"10ms","schedule":"@every 1h","duration":"1m"}`, uuid.NewString())
 	requestAttack(t, router, http.MethodPost, "/api/attack/network", body, http.StatusOK)
 	response := requestAttack(t, router, http.MethodPost, "/api/attack/network", body, http.StatusBadRequest)
 	if !strings.Contains(response.Body.String(), "already in use") {
@@ -409,9 +417,10 @@ func TestScheduledFloodRoute(t *testing.T) {
 	chaosd.NetworkAttack = attack
 	t.Cleanup(func() { chaosd.NetworkAttack = original })
 	router, store := newAttackRouter(t)
+	uid := uuid.NewString()
 	requestAttack(t, router, http.MethodPost, "/api/attack/network",
-		`{"uid":"scheduled-flood","action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","schedule":"* * * * *","duration":"1m"}`, http.StatusOK)
-	exp, err := store.FindByUid(context.Background(), "scheduled-flood")
+		fmt.Sprintf(`{"uid":%q,"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","schedule":"* * * * *","duration":"1m"}`, uid), http.StatusOK)
+	exp, err := store.FindByUid(context.Background(), uid)
 	if err != nil {
 		t.Fatal(err)
 	}

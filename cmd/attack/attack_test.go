@@ -22,6 +22,28 @@ import (
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
 
+func TestAttackUID(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		valid bool
+	}{
+		{nil, true},
+		{[]string{"--uid", "12345678-1234-4abc-8000-000000000001"}, true},
+		{[]string{"--uid=demo"}, false},
+		{[]string{"--uid="}, false},
+	} {
+		cmd := NewAttackCommand()
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		ran := false
+		cmd.AddCommand(&cobra.Command{Use: "probe", Run: func(*cobra.Command, []string) { ran = true }})
+		cmd.SetArgs(append([]string{"probe"}, tc.args...))
+		err := cmd.Execute()
+		if (err == nil) != tc.valid || ran != tc.valid {
+			t.Errorf("args %q: ran=%v, err=%v", tc.args, ran, err)
+		}
+	}
+}
+
 func TestJVMLatencyFlags(t *testing.T) {
 	for _, newCmd := range []func(fx.Option, *core.JVMCommand) *cobra.Command{NewJVMLatencyCommand, NewJVMMySQLCommand} {
 		for value, want := range map[string]int{"500": 500, "1.5s": 1500, "1m30s": 90000, "100us": 1} {
