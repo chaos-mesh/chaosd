@@ -233,6 +233,16 @@ func TestNetworkDNSResolverUpdateFailure(t *testing.T) {
 	}
 }
 
+func TestNetworkDNSResolverAlreadyConfigured(t *testing.T) {
+	s, _, _, hosts := dnsServer(t)
+	uid, err := s.ExecuteAttack(NetworkAttack, dnsCommand("", "192.0.2.1"), core.ServerMode)
+	require.NoError(t, err)
+	const edited = originalResolver + "search corp\n"
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(hosts), "resolv.conf"), []byte(edited), 0600))
+	require.NoError(t, s.RecoverAttack(uid))
+	requireResolver(t, hosts, edited)
+}
+
 func TestNetworkDNSResolverConflict(t *testing.T) {
 	s, _, _, hosts := dnsServer(t)
 	uid, err := s.ExecuteAttack(NetworkAttack, dnsCommand("", "192.0.2.53"), core.ServerMode)
