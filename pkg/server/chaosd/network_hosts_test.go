@@ -14,9 +14,14 @@
 package chaosd
 
 import (
+	"os"
+	"slices"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/chaos-mesh/chaosd/pkg/core"
 )
 
 func TestMapHosts(t *testing.T) {
@@ -40,4 +45,75 @@ func TestMapHosts(t *testing.T) {
 	require.Equal(t, want, string(mapHosts(got, "db.test", "2001:db8::2")))
 	require.Equal(t, "# no newline\n192.0.2.3\tdb.test\n",
 		string(mapHosts([]byte("# no newline"), "db.test", "192.0.2.3")))
+}
+
+func TestNetworkDNSHostsPermissions(t *testing.T) {
+	s, _, _, hosts := dnsServer(t)
+	info, err := os.Stat(hosts)
+	require.NoError(t, err)
+	original := info.Sys().(*syscall.Stat_t)
+	groups, err := os.Getgroups()
+	require.NoError(t, err)
+	if os.Geteuid() == 0 {
+		groups = append(groups, 65534)
+	}
+	i := slices.IndexFunc(groups, func(gid int) bool { return gid != int(original.Gid) })
+	if i < 0 {
+		t.Skip("no alternative group for the hosts fixture")
+	}
+	require.NoError(t, os.Chown(hosts, -1, groups[i]))
+	require.NoError(t, os.Chmod(hosts, 0640))
+	_, err = s.ExecuteAttack(NetworkAttack, dnsCommand("a.test", ""), core.ServerMode)
+	require.NoError(t, err)
+	mapped, err := os.Stat(hosts)
+	require.NoError(t, err)
+	require.Equal(t, original.Uid, mapped.Sys().(*syscall.Stat_t).Uid)
+	require.Equal(t, groups[i], int(mapped.Sys().(*syscall.Stat_t).Gid))
+	require.Equal(t, os.FileMode(0640), mapped.Mode().Perm())
+}
+
+func TestNetworkDNSHostsLinks(t *testing.T) {
+	s, _, _, hosts := dnsServer(t)
+	cmd := dnsCommand("a.test", "")
+	cmd.UID = "12345678-1234-4abc-8000-000000000001"
+	backup := hosts + ".chaosd." + cmd.UID
+	require.NoError(t, os.Link(hosts, backup))
+	uid, err := s.ExecuteAttack(NetworkAttack, cmd, core.ServerMode)
+	require.NoError(t, err)
+	data, err := os.ReadFile(hosts)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "192.0.2.1\ta.test\n")
+	require.NoError(t, os.Link(backup, backup+".restore"))
+	require.NoError(t, s.RecoverAttack(uid))
+	data, err = os.ReadFile(hosts)
+	require.NoError(t, err)
+	require.Equal(t, originalHosts, string(data))
+	require.NoFileExists(t, backup+".restore")
+}
+
+func TestNetworkDNSHostsLinkConflict(t *testing.T) {
+	for _, kind := range []string{"regular", "symlink"} {
+		t.Run(kind, func(t *testing.T) {
+			s, _, _, hosts := dnsServer(t)
+			cmd := dnsCommand("a.test", "")
+			cmd.UID = "12345678-1234-4abc-8000-000000000001"
+			backup := hosts + ".chaosd." + cmd.UID
+			if kind == "regular" {
+				require.NoError(t, os.WriteFile(backup, []byte("unrelated"), 0600))
+			} else {
+				require.NoError(t, os.Symlink(hosts, backup))
+			}
+			_, err := s.ExecuteAttack(NetworkAttack, cmd, core.ServerMode)
+			require.Error(t, err)
+			if kind == "regular" {
+				data, err := os.ReadFile(backup)
+				require.NoError(t, err)
+				require.Equal(t, "unrelated", string(data))
+			} else {
+				target, err := os.Readlink(backup)
+				require.NoError(t, err)
+				require.Equal(t, hosts, target)
+			}
+		})
+	}
 }

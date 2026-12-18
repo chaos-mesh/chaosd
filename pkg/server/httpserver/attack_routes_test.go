@@ -409,6 +409,26 @@ func TestAttackInputRoutes(t *testing.T) {
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","percent":"125%"}`)
 }
 
+func TestNetworkTCDeviceConflict(t *testing.T) {
+	router, store := newAttackRouter(t)
+	exp := &core.Experiment{Uid: uuid.NewString(), Status: core.Success, Kind: core.NetworkAttack, Action: core.NetworkLossAction}
+	if err := store.Set(t.Context(), exp); err != nil {
+		t.Fatal(err)
+	}
+	rule := &core.TCRule{
+		Experiment: exp.Uid, Device: "test1", Type: "NETEM", Protocal: "tcp",
+		TC: `{"loss":{"loss":"1","correlation":"0"}}`,
+	}
+	if err := store.SaveNetwork(t.Context(), exp, &core.NetworkRuleChange{TC: rule}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"action":"delay","device":"test2","latency":"10ms","ip-protocol":"tcp"}`
+	response := requestAttack(t, router, http.MethodPost, "/api/attack/network", body, http.StatusBadRequest)
+	if !strings.Contains(response.Body.String(), "cannot combine filtered traffic control") {
+		t.Fatal(response.Body.String())
+	}
+}
+
 func TestNetworkUIDConflict(t *testing.T) {
 	router, _ := newAttackRouter(t)
 	body := fmt.Sprintf(`{"uid":%q,"action":"delay","device":"test0","latency":"10ms","schedule":"@every 1h","duration":"1m"}`, uuid.NewString())

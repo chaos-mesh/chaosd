@@ -180,3 +180,62 @@ func TestNetworkDNSStatusWrite(t *testing.T) {
 		})
 	}
 }
+
+func TestNetworkDNSResolverUpdateFailure(t *testing.T) {
+	const original = "search local\nnameserver 192.0.2.1\n"
+	for _, tc := range []struct{ name, after string }{
+		{"cleanup", "search local\nnameserver 192.0.2.53\n"},
+		{"truncated", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, d, hosts := dnsServer(t)
+			dir := filepath.Dir(hosts)
+			target := filepath.Join(dir, "resolver-target")
+			resolver := filepath.Join(dir, "resolv.conf")
+			require.NoError(t, os.WriteFile(target, []byte(original), 0600))
+			require.NoError(t, os.Symlink(target, resolver))
+			d.failDNS = func() error {
+				require.NoError(t, os.WriteFile(resolver, []byte(tc.after), 0600))
+				return errors.New("resolver update failed")
+			}
+
+			_, err := s.ExecuteAttack(NetworkAttack, dnsCommand("", "192.0.2.53"), core.ServerMode)
+			require.ErrorContains(t, err, "resolver update failed")
+			got, err := os.ReadFile(target)
+			require.NoError(t, err)
+			require.Equal(t, original, string(got))
+			owners, err := s.expStore.ActiveDNS(t.Context())
+			require.NoError(t, err)
+			require.Empty(t, owners)
+		})
+	}
+}
+
+func TestNetworkDNSResolverRetryAfterStatusFailure(t *testing.T) {
+	s, db, d, hosts := dnsServer(t)
+	dir := filepath.Dir(hosts)
+	resolver := filepath.Join(dir, "resolv.conf")
+	require.NoError(t, os.WriteFile(resolver, []byte("nameserver 192.0.2.1\n"), 0600))
+	require.NoError(t, os.WriteFile(resolver+".chaos.bak", []byte("nameserver 192.0.2.2\n"), 0600))
+	d.failDNS = func() error {
+		if d.dns[len(d.dns)-1].Enable {
+			return errors.New("update failed before writing")
+		}
+		stale, err := os.ReadFile(resolver + ".chaos.bak")
+		require.NoError(t, err)
+		return os.WriteFile(resolver, stale, 0600)
+	}
+	require.NoError(t, db.Exec(`CREATE TEMP TRIGGER deny_outcome BEFORE UPDATE ON experiments
+		WHEN OLD.network_pending = 1 BEGIN SELECT RAISE(ABORT, 'write denied'); END`).Error)
+	uid, err := s.ExecuteAttack(NetworkAttack, dnsCommand("", "192.0.2.53"), core.ServerMode)
+	require.ErrorContains(t, err, "write denied")
+	require.NoError(t, db.Exec("DROP TRIGGER deny_outcome").Error)
+
+	const newer = "nameserver 192.0.2.3\n"
+	require.NoError(t, os.WriteFile(resolver, []byte(newer), 0600))
+	restarted, _ := openNetworkServer(t, filepath.Join(dir, "dns.db"), d)
+	require.NoError(t, restarted.RecoverAttack(uid))
+	got, err := os.ReadFile(resolver)
+	require.NoError(t, err)
+	require.Equal(t, newer, string(got))
+}
