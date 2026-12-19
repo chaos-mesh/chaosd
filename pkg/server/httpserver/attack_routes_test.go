@@ -358,6 +358,10 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"file", `{"action":"append","file-name":"a","data":"x","count":-1}`},
 		{"file", `{"action":"append","file-name":"a","data":"x","count":0}`},
 		{"file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":-1}`},
+		{"http", `null`},
+		{"jvm", `{"action":"gc","pid":42,"port":null}`},
+		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1s","path":""}`},
+		{"network", `{"action":"delay","device":"eth0","latency":"1s","duration":""}`},
 	} {
 		t.Run(tc.kind+"/"+tc.body, func(t *testing.T) {
 			attack.delivered = nil
@@ -386,6 +390,13 @@ func TestAttackInputRoutes(t *testing.T) {
 	if got := delay.Config.Rules[0].Actions.Delay; got == nil || *got != "1500ms" {
 		t.Errorf("proxy delay = %v", got)
 	}
+	reqOpt := core.NewHTTPAttackOption()
+	reqOpt.Action, reqOpt.URL, reqOpt.Count = core.HTTPRequestAction, "http://example.test", 1
+	reqBody, err := json.Marshal(reqOpt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	post("http", string(reqBody))
 	post("network", bandwidth+"}")
 	post("network", bandwidth+`,"peakrate":10,"minburst":1}`)
 	if cmd := post("disk", write+"}").(*core.DiskAttackConfig); cmd.Kind != core.DiskServerAttack || len(*cmd.DdOptions) != 2 {

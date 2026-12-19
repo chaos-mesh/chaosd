@@ -44,6 +44,31 @@ func TestAttackUID(t *testing.T) {
 	}
 }
 
+func TestAttackFlagGuards(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		valid bool
+	}{
+		{[]string{"--fallocate=false"}, true},
+		{[]string{"--fallocate", "false"}, false},
+		{[]string{"--path", "/tmp/a"}, true},
+		{[]string{"--path", ""}, false},
+	} {
+		cmd := NewAttackCommand()
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		ran := false
+		probe := &cobra.Command{Use: "probe", Run: func(*cobra.Command, []string) { ran = true }}
+		probe.Flags().Bool("fallocate", true, "")
+		probe.Flags().String("path", "", "")
+		cmd.AddCommand(probe)
+		cmd.SetArgs(append([]string{"probe"}, tc.args...))
+		err := cmd.Execute()
+		if (err == nil) != tc.valid || ran != tc.valid {
+			t.Errorf("args %q: ran=%v, err=%v", tc.args, ran, err)
+		}
+	}
+}
+
 func TestJVMLatencyFlags(t *testing.T) {
 	for _, newCmd := range []func(fx.Option, *core.JVMCommand) *cobra.Command{NewJVMLatencyCommand, NewJVMMySQLCommand} {
 		for value, want := range map[string]int{"500": 500, "1.5s": 1500, "1m30s": 90000, "100us": 1} {

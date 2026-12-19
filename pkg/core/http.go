@@ -60,14 +60,14 @@ func (c HTTPAttackConfig) RecoverData() string {
 type HTTPAttackOption struct {
 	CommonAttackConfig
 
-	ProxyPorts []uint `json:"proxy_ports"`
-	Target     string `json:"target"`
+	ProxyPorts []uint `json:"proxy_ports,omitempty"`
+	Target     string `json:"target,omitempty"`
 	Port       *int32 `json:"port,omitempty"`
 	Path       string `json:"path,omitempty"`
 	Method     string `json:"method,omitempty"`
 	Code       string `json:"code,omitempty"`
 	Abort      *bool  `json:"abort,omitempty"`
-	Delay      string `json:"delay"`
+	Delay      string `json:"delay,omitempty"`
 
 	FilePath string `json:"file_path,omitempty"`
 
