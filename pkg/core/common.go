@@ -76,6 +76,10 @@ func (config CommonAttackConfig) AttackKind() string {
 	return config.Kind
 }
 
+func (config *CommonAttackConfig) SetKind(kind string) {
+	config.Kind = kind
+}
+
 // CompleteDefaults no-op implementation
 func (config *CommonAttackConfig) CompleteDefaults() {}
 

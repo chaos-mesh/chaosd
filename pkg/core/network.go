@@ -160,6 +160,9 @@ func (n *NetworkCommand) validNetworkBandwidth() error {
 	if n.Peakrate != nil && (*n.Peakrate == 0 || *n.Minburst == 0) {
 		return errors.New("peakrate and minburst must be positive")
 	}
+	if !utils.CheckIPs(n.IPAddress) {
+		return errors.Errorf("ip addressed %s not valid", n.IPAddress)
+	}
 
 	return nil
 }

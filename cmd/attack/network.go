@@ -238,7 +238,7 @@ func NewNetworkBandwidthCommand(dep fx.Option, options *core.NetworkCommand) *co
 	cmd.Flags().Uint32VarP(&options.Buffer, "buffer", "b", 0, "Maximum burst size in bytes (required, greater than 0)")
 	cmd.Flags().Uint64VarP(&peakrate, "peakrate", "", 0, "Optional peak transmission rate in bits per second; use with --minburst")
 	cmd.Flags().Uint32VarP(&minburst, "minburst", "m", 0, "Peak-rate burst size in bytes; use with --peakrate")
-	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect")
+	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
 	cmd.Flags().StringVarP(&options.IPAddress, "ip", "i", "", "Filter traffic by comma-separated IP addresses or CIDR ranges")
 	cmd.Flags().StringVarP(&options.Hostname, "hostname", "H", "", "Filter traffic by comma-separated hostnames")
 

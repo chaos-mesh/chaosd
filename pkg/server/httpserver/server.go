@@ -125,7 +125,12 @@ func (s *HttpServer) systemHandler(engine *gin.Engine) {
 
 // Inspect presence only on creation. Recovery snapshots use the original typed
 // decoder and may contain zero values written by older versions of chaosd.
-func bindAttack(c *gin.Context, attack interface{ GetUID() string }) bool {
+func bindAttack(c *gin.Context, attack interface {
+	GetUID() string
+	AttackKind() string
+	SetKind(string)
+}) bool {
+	kind := attack.AttackKind()
 	var fields map[string]json.RawMessage
 	if err := c.ShouldBindBodyWithJSON(&fields); err != nil {
 		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
@@ -144,7 +149,7 @@ func bindAttack(c *gin.Context, attack interface{ GetUID() string }) bool {
 			continue
 		}
 		switch strings.ToLower(name) {
-		case "schedule", "duration", "path", "size", "percent", "cachesize", "name", "method", "code", "file-name", "dir-name":
+		case "schedule", "duration", "path", "size", "percent", "cachesize", "name", "method", "code", "file-name", "dir-name", "dns-server", "dns-domain-name", "dns-ip":
 			handleError(c, core.ErrAttackConfigValidation.New("%s must not be empty", name))
 			return false
 		}
@@ -153,6 +158,7 @@ func bindAttack(c *gin.Context, attack interface{ GetUID() string }) bool {
 		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
 		return false
 	}
+	attack.SetKind(kind)
 	// Match the case-insensitive field lookup of encoding/json.
 	supplied := func(field string) bool {
 		for key := range fields {
@@ -168,8 +174,8 @@ func bindAttack(c *gin.Context, attack interface{ GetUID() string }) bool {
 			return false
 		}
 	}
-	// These defaults depend on the subcommand and must never reach CPU or
-	// other file actions that share the same request type.
+	// These defaults depend on the subcommand and must never reach sibling
+	// actions that share the same request type.
 	switch a := attack.(type) {
 	case *core.StressCommand:
 		if a.Action == core.StressMemAction && !supplied("workers") {
@@ -178,6 +184,10 @@ func bindAttack(c *gin.Context, attack interface{ GetUID() string }) bool {
 	case *core.FileCommand:
 		if a.Action == core.FileAppendAction && !supplied("count") {
 			a.Count = core.DefaultAppendCount
+		}
+	case *core.RedisCommand:
+		if (a.Action == core.RedisSentinelRestartAction || a.Action == core.RedisSentinelStopAction) && !supplied("flushConfig") {
+			a.FlushConfig = true
 		}
 	}
 	return true
@@ -322,7 +332,6 @@ func (s *HttpServer) createFileAttack(c *gin.Context) {
 		return
 	}
 
-	attack.Kind = core.FileAttack
 	if err := attack.Validate(); err != nil {
 		err = core.ErrAttackConfigValidation.Wrap(err, "attack config validation failed")
 		handleError(c, err)
@@ -353,7 +362,6 @@ func (s *HttpServer) createHostAttack(c *gin.Context) {
 		return
 	}
 
-	attack.Kind = core.HostAttack
 	attack.CompleteDefaults()
 	if err := attack.Validate(); err != nil {
 		err = core.ErrAttackConfigValidation.Wrap(err, "attack config validation failed")
@@ -525,7 +533,7 @@ func (s *HttpServer) createVMAttack(c *gin.Context) {
 }
 
 // @Summary Create redis attack.
-// @Description For cacheLimit, percent scales the current maxmemory limit. For example, 125% raises the limit by 25%.
+// @Description For cacheLimit, percent scales the current maxmemory limit. For example, 125% raises the limit by 25%. Sentinel stop and restart default flushConfig to true.
 // @Tags attack
 // @Produce json
 // @Param request body core.RedisCommand true "Request body"
@@ -559,7 +567,7 @@ func (s *HttpServer) createRedisAttack(c *gin.Context) {
 // @Description Create user defined attack.
 // @Tags attack
 // @Produce json
-// @Param request body core.RedisCommand true "Request body"
+// @Param request body core.UserDefinedOption true "Request body"
 // @Success 200 {object} utils.Response
 // @Failure 400 {object} utils.APIError
 // @Failure 500 {object} utils.APIError

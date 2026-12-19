@@ -158,7 +158,7 @@ func NewJVMMySQLCommand(dep fx.Option, options *core.JVMCommand) *cobra.Command 
 	cmd.Flags().StringVarP(&options.SQLType, "sql-type", "", "", "SQL statement type to match, or empty for all types")
 	cmd.Flags().StringVarP(&options.Database, "database", "d", "", "Database name in SQL to match, or empty for all databases")
 	cmd.Flags().StringVarP(&options.Table, "table", "t", "", "Table name to match, or empty for all tables")
-	cmd.Flags().StringVarP(&options.MySQLConnectorVersion, "mysql-connector-version", "v", "8", "MySQL Connector/J major version: 5 or 8")
+	cmd.Flags().StringVarP(&options.MySQLConnectorVersion, "mysql-connector-version", "v", "", "MySQL Connector/J major version: 5 or 8 (required)")
 	cmd.Flags().StringVarP(&options.ThrowException, "exception", "", "", "Exception message to throw instead of adding latency")
 	cmd.Flags().Func("latency", "Delay as a `duration` or integer milliseconds when --exception is empty", options.SetLatency)
 

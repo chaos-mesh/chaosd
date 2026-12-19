@@ -21,30 +21,22 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaosd/cmd/server"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 func NewProcessAttackCommand(uid *string) *cobra.Command {
-	options := core.NewProcessCommand()
-	dep := fx.Options(
-		server.Module,
-		fx.Provide(func() *core.ProcessCommand {
-			options.UID = *uid
-			return options
-		}),
-	)
-
 	cmd := &cobra.Command{
 		Use:   "process <subcommand>",
 		Short: "Send signals to processes",
 	}
 
-	cmd.AddCommand(
-		NewProcessKillCommand(dep, options),
-		NewProcessStopCommand(dep, options),
+	addAttackSubcommands(cmd, core.NewProcessCommand, func(options *core.ProcessCommand) {
+		options.UID = *uid
+	},
+		NewProcessKillCommand,
+		NewProcessStopCommand,
 	)
 
 	return cmd

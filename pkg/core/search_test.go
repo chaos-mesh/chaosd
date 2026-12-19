@@ -23,3 +23,21 @@ func TestSearchScheduledStatus(t *testing.T) {
 		t.Fatal("unknown status accepted")
 	}
 }
+
+func TestSearchUIDExclusivity(t *testing.T) {
+	if err := (SearchCommand{UID: "exp-1"}).Validate(); err != nil {
+		t.Fatalf("UID-only search rejected: %v", err)
+	}
+	for _, cmd := range []SearchCommand{
+		{UID: "exp-1", All: true},
+		{UID: "exp-1", Status: Success},
+		{UID: "exp-1", Kind: NetworkAttack},
+		{UID: "exp-1", Offset: 1},
+		{UID: "exp-1", Limit: 5},
+		{UID: "exp-1", Asc: true},
+	} {
+		if err := cmd.Validate(); err == nil {
+			t.Errorf("accepted UID with extra filter/list option: %+v", cmd)
+		}
+	}
+}
