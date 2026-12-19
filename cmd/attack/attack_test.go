@@ -53,6 +53,9 @@ func TestAttackFlagGuards(t *testing.T) {
 		{[]string{"--fallocate", "false"}, false},
 		{[]string{"--path", "/tmp/a"}, true},
 		{[]string{"--path", ""}, false},
+		{[]string{"--dns-server", ""}, false},
+		{[]string{"--dns-domain-name", ""}, false},
+		{[]string{"--dns-ip", ""}, false},
 	} {
 		cmd := NewAttackCommand()
 		cmd.SilenceErrors, cmd.SilenceUsage = true, true
@@ -60,6 +63,9 @@ func TestAttackFlagGuards(t *testing.T) {
 		probe := &cobra.Command{Use: "probe", Run: func(*cobra.Command, []string) { ran = true }}
 		probe.Flags().Bool("fallocate", true, "")
 		probe.Flags().String("path", "", "")
+		probe.Flags().String("dns-server", "", "")
+		probe.Flags().String("dns-domain-name", "", "")
+		probe.Flags().String("dns-ip", "", "")
 		cmd.AddCommand(probe)
 		cmd.SetArgs(append([]string{"probe"}, tc.args...))
 		err := cmd.Execute()
@@ -83,17 +89,25 @@ func TestJVMLatencyFlags(t *testing.T) {
 
 func TestSubcommandDefaults(t *testing.T) {
 	root := NewAttackCommand()
-	for _, tc := range []struct{ group, action, flag, want string }{
-		{"kafka", "fill", "size", "4096"},
-		{"kafka", "flood", "size", "1024"},
-		{"kafka", "fill", "config", "/etc/kafka/server.properties"},
-		{"network", "dns", "dns-server", ""},
-		{"network", "down", "duration", ""},
-		{"network", "flood", "duration", "99999999"},
-		{"network", "flood", "parallel", "1"},
-		{"http", "request", "count", "1"},
+	for _, tc := range []struct {
+		path []string
+		flag string
+		want string
+	}{
+		{[]string{"kafka", "fill"}, "size", "4096"},
+		{[]string{"kafka", "flood"}, "size", "1024"},
+		{[]string{"kafka", "fill"}, "config", "/etc/kafka/server.properties"},
+		{[]string{"network", "dns"}, "dns-server", ""},
+		{[]string{"network", "down"}, "duration", ""},
+		{[]string{"network", "flood"}, "duration", "99999999"},
+		{[]string{"network", "flood"}, "parallel", "1"},
+		{[]string{"http", "request"}, "count", "1"},
+		{[]string{"jvm", "mysql"}, "mysql-connector-version", ""},
+		{[]string{"process", "kill"}, "signal", "9"},
+		{[]string{"disk", "fill"}, "fallocate", "true"},
+		{[]string{"disk", "add-payload", "write"}, "process-num", "1"},
 	} {
-		cmd, _, err := root.Find([]string{tc.group, tc.action})
+		cmd, _, err := root.Find(tc.path)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -44,12 +44,9 @@ func NewRecoverCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "recover UID",
 		Short:             "Run recovery for an experiment by UID",
-		Args:              cobra.MinimumNArgs(1),
+		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeUID,
 		Run: func(_ *cobra.Command, args []string) {
-			if len(args) == 0 {
-				utils.ExitWithMsg(utils.ExitBadArgs, "UID is required")
-			}
 			options.uid = args[0]
 			utils.FxNewAppWithoutLog(dep, fx.Invoke(recoverCommandF)).Run()
 		},

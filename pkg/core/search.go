@@ -29,6 +29,9 @@ type SearchCommand struct {
 
 func (s SearchCommand) Validate() error {
 	if len(s.UID) > 0 {
+		if s.All || len(s.Status) > 0 || len(s.Kind) > 0 || s.Offset > 0 || s.Limit > 0 || s.Asc {
+			return errors.New("UID cannot be combined with filter or list options")
+		}
 		return nil
 	}
 

@@ -313,8 +313,9 @@ func (*captureAttack) Recover(core.Experiment, chaosd.Environment) error { retur
 func TestAttackInputRoutes(t *testing.T) {
 	attack := &captureAttack{}
 	for _, target := range []*chaosd.AttackType{
-		&chaosd.NetworkAttack, &chaosd.DiskServerAttack, &chaosd.JVMAttack,
-		&chaosd.RedisAttack, &chaosd.VMAttack, &chaosd.FileAttack, &chaosd.HTTPAttack, &chaosd.ClockAttack,
+		&chaosd.ProcessAttack, &chaosd.StressAttack, &chaosd.NetworkAttack, &chaosd.DiskServerAttack,
+		&chaosd.JVMAttack, &chaosd.KafkaAttack, &chaosd.RedisAttack, &chaosd.VMAttack,
+		&chaosd.FileAttack, &chaosd.HTTPAttack, &chaosd.ClockAttack, &chaosd.UserDefinedAttack,
 	} {
 		original := *target
 		*target = attack
@@ -324,10 +325,17 @@ func TestAttackInputRoutes(t *testing.T) {
 	const flood = `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","duration":"10"`
 	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":"1mbps","limit":1,"buffer":1`
 	write := fmt.Sprintf(`{"action":"write-payload","path":%q,"size":"1M"`, t.TempDir())
+	sentinelConf := filepath.Join(t.TempDir(), "sentinel.conf")
+	if err := os.WriteFile(sentinelConf, []byte("port 26379\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct{ kind, body string }{
 		{"network", `{"action":"dns","dns-domain-name":"example.test"}`},
 		{"network", `{"action":"dns","dns-ip":"192.0.2.1","dns-server":"192.0.2.2"}`},
 		{"network", `{"action":"dns"}`},
+		{"network", `{"action":"dns","dns-server":"192.0.2.1","dns-domain-name":""}`},
+		{"network", `{"action":"dns","dns-server":"192.0.2.1","dns-ip":""}`},
+		{"network", `{"action":"dns","dns-domain-name":"db.test","dns-ip":"192.0.2.1","dns-server":""}`},
 		{"network", `{"action":"dns","dns-server":"192.0.2.1,192.0.2.2"}`},
 		{"network", `{"action":"dns","dns-server":"192.0.2.0/24"}`},
 		{"network", `{"action":"dns","dns-domain-name":"db.test","dns-ip":"192.0.2.0/24"}`},
@@ -343,6 +351,7 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"clock", fmt.Sprintf(`{"pid":%d,"time-offset":"-1s","schedule":"* * * * *"}`, os.Getpid())},
 		{"jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":"invalid"}`},
 		{"network", `{"action":"bandwidth","rate":"1mbps","limit":1,"buffer":1}`},
+		{"network", bandwidth + `,"ip-address":"not-an-ip"}`},
 		{"network", bandwidth + `,"peakrate":1}`},
 		{"network", bandwidth + `,"minburst":1}`},
 		{"disk", write + `,"payload-process-num":0}`},
@@ -417,8 +426,36 @@ func TestAttackInputRoutes(t *testing.T) {
 	}
 	post("jvm", `{"action":"return","pid":42,"class":"Example","method":"sendEmail"}`)
 	post("vm", `{"vm-name":"test"}`)
-	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`)
+	if cmd := post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`).(*core.RedisCommand); cmd.FlushConfig {
+		t.Error("cacheLimit unexpectedly defaulted flushConfig to true")
+	}
 	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","percent":"125%"}`)
+	for _, action := range []string{core.RedisSentinelStopAction, core.RedisSentinelRestartAction} {
+		cmd := post("redis", fmt.Sprintf(`{"action":%q,"addr":"localhost:26379","conf":%q}`, action, sentinelConf)).(*core.RedisCommand)
+		if !cmd.FlushConfig {
+			t.Errorf("redis %s did not default flushConfig to true", action)
+		}
+		cmd = post("redis", fmt.Sprintf(`{"action":%q,"addr":"localhost:26379","conf":%q,"flushConfig":false}`, action, sentinelConf)).(*core.RedisCommand)
+		if cmd.FlushConfig {
+			t.Errorf("redis %s overrode explicit flushConfig=false", action)
+		}
+	}
+	for _, tc := range []struct{ route, body, wantKind string }{
+		{"process", `{"kind":"stress","process":"1","signal":9}`, core.ProcessAttack},
+		{"stress", `{"kind":"process","action":"cpu","load":10,"workers":1}`, core.StressAttack},
+		{"disk", write + `,"kind":"process"}`, core.DiskServerAttack},
+		{"clock", fmt.Sprintf(`{"kind":"process","pid":%d,"time-offset":"1s"}`, os.Getpid()), core.ClockAttack},
+		{"http", `{"kind":"process","action":"request","url":"http://example.test","count":1}`, core.HTTPAttack},
+		{"jvm", `{"kind":"process","action":"gc","pid":42}`, core.JVMAttack},
+		{"kafka", `{"kind":"process","topic":"orders","action":"flood","host":"broker","port":9092,"messageSize":128,"threads":1}`, core.KafkaAttack},
+		{"vm", `{"kind":"process","vm-name":"test"}`, core.VMAttack},
+		{"redis", `{"kind":"process","action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`, core.RedisAttack},
+		{"user_defined", `{"kind":"process","attackCmd":"true","recoverCmd":"true"}`, core.UserDefinedAttack},
+	} {
+		if got := post(tc.route, tc.body).AttackKind(); got != tc.wantKind {
+			t.Errorf("%s route dispatched as %q, want %q", tc.route, got, tc.wantKind)
+		}
+	}
 }
 
 func TestNetworkTCDeviceConflict(t *testing.T) {

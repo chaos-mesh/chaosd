@@ -121,7 +121,7 @@ echo "send request to mysqldemo, and can get result success"
 curl -X GET "http://127.0.0.1:8001/query?sql=SELECT%20*%20FROM%20mysql.user" > user_info.log
 check_contains "root" user_info.log
 
-$bin_path/chaosd attack jvm mysql --database mysql --table user --port 9299  --exception "BOOM" --pid $pid
+$bin_path/chaosd attack jvm mysql --database mysql --table user --port 9299 -v 8 --exception "BOOM" --pid $pid
 sleep 1
 
 echo "send request to mysqldemo, and will get a BOOM exception"

@@ -19,42 +19,34 @@ import (
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaosd/cmd/server"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 func NewDiskAttackCommand(uid *string) *cobra.Command {
-	options := core.NewDiskOption()
-	dep := fx.Options(
-		server.Module,
-		fx.Provide(func() *core.DiskOption {
-			options.UID = *uid
-			return options
-		}),
-	)
-
 	cmd := &cobra.Command{
 		Use:   "disk <subcommand>",
 		Short: "Inject disk load or fill disk space",
 	}
-	cmd.AddCommand(
-		NewDiskPayloadCommand(dep, options),
-		NewDiskFillCommand(dep, options),
-	)
+	cmd.AddCommand(NewDiskPayloadCommand(uid))
+	addAttackSubcommands(cmd, core.NewDiskOption, func(options *core.DiskOption) {
+		options.UID = *uid
+	}, NewDiskFillCommand)
 	return cmd
 }
 
-func NewDiskPayloadCommand(dep fx.Option, options *core.DiskOption) *cobra.Command {
+func NewDiskPayloadCommand(uid *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add-payload <subcommand>",
 		Short: "Generate disk I/O load",
 	}
 
-	cmd.AddCommand(
-		NewDiskWritePayloadCommand(dep, options),
-		NewDiskReadPayloadCommand(dep, options),
+	addAttackSubcommands(cmd, core.NewDiskOption, func(options *core.DiskOption) {
+		options.UID = *uid
+	},
+		NewDiskWritePayloadCommand,
+		NewDiskReadPayloadCommand,
 	)
 
 	return cmd

@@ -23,6 +23,7 @@ func NewVersionCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "Print the chaosd version",
+		Args:  cobra.NoArgs,
 		Run:   versionCommandFunc,
 	}
 }

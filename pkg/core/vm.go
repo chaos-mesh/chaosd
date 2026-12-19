@@ -31,7 +31,7 @@ type VMOption struct {
 
 func NewVMOption() *VMOption {
 	return &VMOption{
-		Kind: VMAction,
+		Kind: VMAttack,
 	}
 }
 

@@ -27,6 +27,7 @@ func NewServerCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "server <option>",
 		Short: "Run the chaosd HTTP API server",
+		Args:  cobra.NoArgs,
 		Run:   serverCommandFunc,
 	}
 
