@@ -22,11 +22,10 @@ jobs:
     strategy:
       matrix:
         arch: [amd64, arm64]
-        job:
-          - verify
-          - build
-          - unit-test
-          - integration-test
+        job: [verify, build, unit-test, integration-test]
+        exclude:
+          - { arch: arm64, job: verify }
+          - { arch: arm64, job: unit-test }
     runs-on: ubuntu-latest
 
     steps:

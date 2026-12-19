@@ -32,6 +32,9 @@ jobs:
       matrix:
         arch: [amd64, arm64]
         job: [verify, build, unit-test, integration-test]
+        exclude:
+          - { arch: arm64, job: verify }
+          - { arch: arm64, job: unit-test }
     runs-on: ${{ matrix.arch == 'amd64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 45
     steps:
@@ -61,14 +64,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ipset iptables iproute2 net-tools iperf
-      - name: Common checks
-        if: matrix.job == 'verify' && matrix.arch == 'amd64'
-        run: |
-          make fmt tidy
-          git diff --exit-code
-      - name: Lint
+      - name: Verify
         if: matrix.job == 'verify'
-        run: make lint
+        run: |
+          make check
+          git diff --exit-code
       - name: Build and verify runtime image
         if: matrix.job == 'build'
         run: |
