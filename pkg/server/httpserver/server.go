@@ -178,8 +178,13 @@ func bindAttack(c *gin.Context, attack interface {
 	// actions that share the same request type.
 	switch a := attack.(type) {
 	case *core.StressCommand:
-		if a.Action == core.StressMemAction && !supplied("workers") {
-			a.Workers = core.DefaultMemoryWorkers
+		if a.Action == core.StressMemAction {
+			if !supplied("workers") {
+				a.Workers = core.DefaultMemoryWorkers
+			}
+			if !supplied("time") {
+				a.Time = core.DefaultMemoryTime
+			}
 		}
 	case *core.FileCommand:
 		if a.Action == core.FileAppendAction && !supplied("count") {
@@ -256,7 +261,7 @@ func (s *HttpServer) createNetworkAttack(c *gin.Context) {
 }
 
 // @Summary Create stress attack.
-// @Description For CPU stress, specify load (1 to 100 percent per worker) and workers (nonzero). Memory stress defaults to one worker.
+// @Description For CPU stress, specify load (1 to 100 percent per worker) and workers (nonzero). For memory stress, specify a fixed total size (e.g. 100MiB), optional workers (default 1) and time to reach that size (default 0s).
 // @Tags attack
 // @Produce json
 // @Param request body core.StressCommand true "Request body"

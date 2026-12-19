@@ -151,6 +151,9 @@ func TestCheckPercent(t *testing.T) {
 			percent:       "1.048596",
 			expectedValue: true,
 		},
+		{name: "zero", percent: "0", expectedValue: true},
+		{name: "full", percent: "100", expectedValue: true},
+		{name: "not a number", percent: "NaN", expectedValue: false},
 		{
 			name:          "too big percent",
 			percent:       "7355608",

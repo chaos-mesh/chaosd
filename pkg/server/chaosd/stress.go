@@ -41,32 +41,25 @@ const (
 )
 
 func stressCommandArgs(attack *core.StressCommand) (string, []string, error) {
-	var tool string
-	var args []string
 	switch attack.Action {
 	case core.StressCPUAction:
-		tool = CPUSTRESSORTOOL
-		args = []string{
+		args := []string{
 			"--cpu-load-slice", "10", "--cpu-method", "sqrt",
 			"--cpu", strconv.Itoa(attack.Workers), "--cpu-load", strconv.Itoa(attack.Load),
 		}
-	case core.StressMemAction:
-		tool = MEMORYSTRESSORTOOL
-		args = []string{"--workers", strconv.Itoa(attack.Workers)}
-		if attack.Size != "" {
-			args = append(args, "--size")
-			args = append(args, strings.Fields(attack.Size)...)
+		for _, option := range attack.Options {
+			args = append(args, strings.Fields(option)...)
 		}
+		return CPUSTRESSORTOOL, args, nil
+	case core.StressMemAction:
+		return MEMORYSTRESSORTOOL, []string{
+			"--workers", strconv.Itoa(attack.Workers),
+			"--size", attack.Size,
+			"--time", attack.Time,
+		}, nil
 	default:
-		return "", nil, errors.New("stressors: Invalid value: {}: missing stressors")
+		return "", nil, errors.New("missing stress action")
 	}
-	if attack.Workers == 0 {
-		return tool, nil, nil
-	}
-	for _, option := range attack.Options {
-		args = append(args, strings.Fields(option)...)
-	}
-	return tool, args, nil
 }
 
 func (stressAttack) Attack(options core.AttackConfig, _ Environment) (err error) {

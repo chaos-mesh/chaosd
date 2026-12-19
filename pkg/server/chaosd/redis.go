@@ -128,7 +128,8 @@ func (s *Server) shutdownSentinelServer(attack *core.RedisCommand, cli *redis.Cl
 	if attack.FlushConfig {
 		// Because redis.Client doesn't have the func `FlushConfig()`, a redis.SentinelClient has to be created
 		sentinelCli := redis.NewSentinelClient(&redis.Options{
-			Addr: attack.Addr,
+			Addr:     attack.Addr,
+			Password: attack.Password,
 		})
 		defer sentinelCli.Close()
 		result, err := sentinelCli.FlushConfig(context.Background()).Result()
