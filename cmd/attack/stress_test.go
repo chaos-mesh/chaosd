@@ -26,10 +26,11 @@ func TestStressMemFlags(t *testing.T) {
 		name    string
 		args    []string
 		workers int
+		ramp    string
 	}{
-		{name: "long", args: []string{"--workers", "2", "--size", "100M"}, workers: 2},
-		{name: "short", args: []string{"-w", "2", "-s", "100M"}, workers: 2},
-		{name: "default", args: []string{"--size", "100M"}, workers: 1},
+		{name: "long", args: []string{"--workers", "2", "--size", "100M", "--time", "5s"}, workers: 2, ramp: "5s"},
+		{name: "short", args: []string{"-w", "2", "-s", "100M"}, workers: 2, ramp: "0s"},
+		{name: "default", args: []string{"--size", "100M"}, workers: 1, ramp: "0s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := core.NewStressCommand()
@@ -39,6 +40,9 @@ func TestStressMemFlags(t *testing.T) {
 			}
 			if o.Workers != tc.workers {
 				t.Fatalf("workers = %d, want %d", o.Workers, tc.workers)
+			}
+			if o.Time != tc.ramp {
+				t.Fatalf("time = %q, want %q", o.Time, tc.ramp)
 			}
 			if o.Size != "100M" {
 				t.Fatalf("size = %q, want 100M", o.Size)
@@ -54,6 +58,11 @@ func TestStressMemSizeArguments(t *testing.T) {
 	}{
 		{[]string{"--size", "100"}, true},
 		{[]string{"--size", "100MiB"}, true},
+		{[]string{"--size", "25%"}, false},
+		{[]string{"--size", "100MiB", "--time="}, false},
+		{[]string{"--size", "100MiB", "--time", "500us"}, true},
+		{[]string{"--size", "100MiB", "--options", "--time 5s"}, false},
+		{[]string{"--size", "100MiB", "-o", "--size=25%"}, false},
 		{[]string{"--size", "100 MiB"}, false},
 		{[]string{"--size", " 100MiB"}, false},
 		{[]string{"--size", "100", "MiB"}, false},

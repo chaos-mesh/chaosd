@@ -130,6 +130,23 @@ Add `--CA ca.crt` to require a client certificate signed by that CA.
 Clients must trust the server certificate and provide their client certificate and key for mutual TLS.
 The plain HTTP port continues to expose health and version in both TLS modes.
 
+## Configure memory stress
+
+Use `chaosd attack stress mem --size 100MiB --workers 2 --time 5s` in a disposable Linux environment.
+For `POST /api/attack/stress`, send the following JSON body.
+
+```json
+{"action":"mem","size":"100MiB","workers":2,"time":"5s"}
+```
+
+The two workers each allocate 50 MiB over five seconds and hold it until recovery.
+Specify a fixed total `size` without spaces. Bare numbers are bytes.
+Omitting `workers` starts one worker. Omitting `time` or setting it to `0s` allocates immediately.
+For scheduled attacks, `duration` controls how long each run lasts.
+
+When upgrading, replace percentages with a fixed size and remove memory stress `options`.
+For example, change `--options="--time 5s"` to `--time 5s` in the CLI or `"options":["--time 5s"]` to `"time":"5s"` in JSON.
+
 ## Specify durations
 
 Use Go durations such as `500ms`, `1.5s` or `1m30s` in the CLI and HTTP API.

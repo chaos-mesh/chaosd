@@ -71,7 +71,7 @@ func NewStressCPUCommand(dep fx.Option, options *core.StressCommand) *cobra.Comm
 
 func NewStressMemCommand(dep fx.Option, options *core.StressCommand) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "mem --size <size> [options]",
+		Use:   "mem --size <size> [--workers <count>] [--time <duration>]",
 		Short: "Allocate and hold memory",
 		Args:  cobra.NoArgs,
 		Run: func(*cobra.Command, []string) {
@@ -81,9 +81,13 @@ func NewStressMemCommand(dep fx.Option, options *core.StressCommand) *cobra.Comm
 	}
 
 	cmd.Flags().IntVarP(&options.Workers, "workers", "w", core.DefaultMemoryWorkers, "Number of memory workers (must be positive)")
-	cmd.Flags().StringVarP(&options.Size, "size", "s", "", "Total memory to allocate across workers. Write sizes without spaces, e.g. 100MiB or 25%. Bare numbers are bytes.")
+	cmd.Flags().StringVarP(&options.Size, "size", "s", "", "Fixed total memory across workers, e.g. 100MiB. Bare numbers are bytes.")
 	_ = cmd.MarkFlagRequired("size")
-	cmd.Flags().StringSliceVarP(&options.Options, "options", "o", []string{}, "Additional memStress options, separated by commas")
+	cmd.Flags().StringVar(&options.Time, "time", core.DefaultMemoryTime, "Time to reach the target size, e.g. 5s (0s allocates immediately)")
+
+	// Recognize the old flag only to return a migration error.
+	cmd.Flags().StringSliceVarP(&options.Options, "options", "o", nil, "")
+	_ = cmd.Flags().MarkHidden("options")
 
 	return cmd
 }

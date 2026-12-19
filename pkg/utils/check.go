@@ -90,13 +90,5 @@ func CheckPercent(p string) bool {
 	}
 
 	v, err := strconv.ParseFloat(p, 32)
-	if err != nil {
-		return false
-	}
-
-	if v < 0 || v > 100 {
-		return false
-	}
-
-	return true
+	return err == nil && v >= 0 && v <= 100
 }

@@ -228,7 +228,7 @@ func TestImmediateAttackKeepsRecoveryData(t *testing.T) {
 	}
 	legacy := &core.Experiment{
 		Uid: uid + "-legacy", Kind: core.StressAttack, Status: core.Success,
-		RecoverCommand: `{"kind":"stress","action":"cpu","stress-ng-pid":41}`,
+		RecoverCommand: `{"kind":"stress","action":"mem","size":"25%","options":["--time 1s"],"stress-ng-pid":41}`,
 	}
 	if err := server.expStore.Set(context.Background(), legacy); err != nil {
 		t.Fatal(err)

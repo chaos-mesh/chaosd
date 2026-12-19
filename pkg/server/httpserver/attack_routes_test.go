@@ -267,7 +267,11 @@ func TestStressAttackRoute(t *testing.T) {
 		`{"action":"mem","size":"1MiB1KiB"}`,
 		`{"action":"mem","size":"1 MiB"}`,
 		`{"action":"mem","size":"100MiB "}`,
-		`{"action":"mem","size":"101%"}`,
+		`{"action":"mem","size":"12.5%"}`,
+		`{"action":"mem","size":"100MiB","time":""}`,
+		`{"action":"mem","size":"100MiB","time":"-5s"}`,
+		`{"action":"mem","size":"100MiB","time":"5"}`,
+		`{"action":"mem","size":"100MiB","options":[]}`,
 		`{"action":"mem","size":"1M","workers":-1}`,
 		`{"action":"mem","size":"100MiB","workers":0}`,
 		`{"action":"mem","size":"1","workers":2}`,
@@ -281,20 +285,28 @@ func TestStressAttackRoute(t *testing.T) {
 		requestAttack(t, router, http.MethodPost, path, body, http.StatusBadRequest)
 	}
 
+	response := requestAttack(t, router, http.MethodPost, path,
+		`{"action":"mem","size":"100MiB","options":["--time 5s"]}`, http.StatusBadRequest)
+	if !strings.Contains(response.Body.String(), "Use size, workers and time") {
+		t.Errorf("missing options migration hint: %s", response.Body)
+	}
+
 	for _, tc := range []struct {
 		body          string
 		load, workers int
+		ramp          string
 	}{
-		{`{"action":"cpu","workers":1,"load":1}`, 1, 1},
-		{`{"action":"cpu","workers":-1,"load":100}`, 100, -1},
-		{`{"action":"mem","size":"100MiB"}`, 0, 1},
-		{`{"action":"mem","size":"12.5%"}`, 0, 1},
-		{`{"action":"mem","size":"1M"}`, 0, 1},
-		{`{"action":"mem","size":"100MiB","workers":2}`, 0, 2},
+		{`{"action":"cpu","workers":1,"load":1,"options":["--cpu-method sqrt"]}`, 1, 1, ""},
+		{`{"action":"cpu","workers":-1,"load":100}`, 100, -1, ""},
+		{`{"action":"mem","size":"100MiB"}`, 0, 1, "0s"},
+		{`{"action":"mem","size":"1024"}`, 0, 1, "0s"},
+		{`{"action":"mem","size":"1024B","time":"0s"}`, 0, 1, "0s"},
+		{`{"action":"mem","size":"1M"}`, 0, 1, "0s"},
+		{`{"action":"mem","size":"100MiB","workers":2,"time":"5s"}`, 0, 2, "5s"},
 	} {
 		requestAttack(t, router, http.MethodPost, path, tc.body, http.StatusOK)
-		if got := attack.delivered; got.Load != tc.load || got.Workers != tc.workers {
-			t.Errorf("%s: got load=%d workers=%d", tc.body, got.Load, got.Workers)
+		if got := attack.delivered; got.Load != tc.load || got.Workers != tc.workers || got.Time != tc.ramp {
+			t.Errorf("%s: got load=%d workers=%d time=%q", tc.body, got.Load, got.Workers, got.Time)
 		}
 	}
 }
@@ -344,6 +356,7 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"network", `{"action":"dns","dns-domain-name":"db.test#comment","dns-ip":"192.0.2.1"}`},
 		{"network", flood + `,"parallel":0}`},
 		{"network", `{"action":"down","device":"eth0","duration":"abc"}`},
+		{"network", `{"action":"loss","device":"eth0","percent":"NaN","correlation":"0"}`},
 		{"network", `{"action":"delay","device":"eth0","latency":"-1ms"}`},
 		{"network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"-1ms"}`},
 		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"-1ms"}`},

@@ -15,7 +15,6 @@ package core
 
 import (
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -109,16 +108,6 @@ func ValidateExperimentUID(uid string) error {
 
 func (config *CommonAttackConfig) GetUID() string {
 	return config.UID
-}
-
-// ParsePercentage parses a positive percentage with a required percent sign.
-func ParsePercentage(value string) (float64, error) {
-	number, ok := strings.CutSuffix(value, "%")
-	percent, err := strconv.ParseFloat(number, 64)
-	if !ok || err != nil || !(percent > 0 && percent <= 100) {
-		return 0, errors.New("expected a percentage greater than 0% and at most 100%")
-	}
-	return percent, nil
 }
 
 func validateConfigFile(path, field string, access int) error {
