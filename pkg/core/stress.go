@@ -24,8 +24,9 @@ import (
 )
 
 const (
-	StressCPUAction = "cpu"
-	StressMemAction = "mem"
+	StressCPUAction      = "cpu"
+	StressMemAction      = "mem"
+	DefaultMemoryWorkers = 1
 )
 
 type StressCommand struct {
@@ -76,12 +77,6 @@ func (s *StressCommand) Validate() error {
 	}
 
 	return nil
-}
-
-func (s *StressCommand) CompleteDefaults() {
-	if s.Action == StressMemAction && s.Workers == 0 {
-		s.Workers = 1
-	}
 }
 
 func (s StressCommand) RecoverData() string {

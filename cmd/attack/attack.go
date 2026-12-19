@@ -14,11 +14,12 @@
 package attack
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 	"go.uber.org/fx"
 
 	"github.com/chaos-mesh/chaosd/cmd/server"
-
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
 
@@ -30,8 +31,18 @@ func NewAttackCommand() *cobra.Command {
 
 	var uid string
 	cmd.PersistentFlags().StringVar(&uid, "uid", "", "Experiment UUID (generated automatically if omitted)")
-	cmd.PersistentPreRunE = func(_ *cobra.Command, _ []string) error {
-		if uid != "" {
+	cmd.PersistentPreRunE = func(cmd *cobra.Command, args []string) error {
+		// A separated boolean value (e.g. --fallocate false) is a positional argument.
+		if len(args) != 0 {
+			return fmt.Errorf("unexpected argument %q (use --flag=false for boolean flags)", args[0])
+		}
+		flags := cmd.Flags()
+		for _, name := range []string{"duration", "path", "size", "percent", "method", "code", "file-name", "dir-name"} {
+			if f := flags.Lookup(name); f != nil && f.Changed && f.Value.String() == "" {
+				return fmt.Errorf("--%s must not be empty", name)
+			}
+		}
+		if flags.Changed("uid") {
 			return core.ValidateExperimentUID(uid)
 		}
 		return nil

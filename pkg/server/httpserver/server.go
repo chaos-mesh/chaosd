@@ -15,7 +15,9 @@
 package httpserver
 
 import (
+	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/joomcode/errorx"
@@ -121,15 +123,61 @@ func (s *HttpServer) systemHandler(engine *gin.Engine) {
 	}
 }
 
+// Inspect presence only on creation. Recovery snapshots use the original typed
+// decoder and may contain zero values written by older versions of chaosd.
 func bindAttack(c *gin.Context, attack interface{ GetUID() string }) bool {
-	if err := c.ShouldBindJSON(attack); err != nil {
-		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInternalServer.WrapWithNoMessage(err))
+	var fields map[string]json.RawMessage
+	if err := c.ShouldBindBodyWithJSON(&fields); err != nil {
+		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
 		return false
 	}
-	if uid := attack.GetUID(); uid != "" {
-		if err := core.ValidateExperimentUID(uid); err != nil {
+	if fields == nil {
+		handleError(c, core.ErrAttackConfigValidation.New("expected a JSON object"))
+		return false
+	}
+	for name, raw := range fields {
+		if string(raw) == "null" {
+			handleError(c, core.ErrAttackConfigValidation.New("%s must not be null", name))
+			return false
+		}
+		if string(raw) != `""` {
+			continue
+		}
+		switch strings.ToLower(name) {
+		case "schedule", "duration", "path", "size", "percent", "cachesize", "name", "method", "code", "file-name", "dir-name":
+			handleError(c, core.ErrAttackConfigValidation.New("%s must not be empty", name))
+			return false
+		}
+	}
+	if err := c.ShouldBindBodyWithJSON(attack); err != nil {
+		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
+		return false
+	}
+	// Match the case-insensitive field lookup of encoding/json.
+	supplied := func(field string) bool {
+		for key := range fields {
+			if strings.EqualFold(key, field) {
+				return true
+			}
+		}
+		return false
+	}
+	if supplied("uid") {
+		if err := core.ValidateExperimentUID(attack.GetUID()); err != nil {
 			handleError(c, err)
 			return false
+		}
+	}
+	// These defaults depend on the subcommand and must never reach CPU or
+	// other file actions that share the same request type.
+	switch a := attack.(type) {
+	case *core.StressCommand:
+		if a.Action == core.StressMemAction && !supplied("workers") {
+			a.Workers = core.DefaultMemoryWorkers
+		}
+	case *core.FileCommand:
+		if a.Action == core.FileAppendAction && !supplied("count") {
+			a.Count = core.DefaultAppendCount
 		}
 	}
 	return true
@@ -212,7 +260,6 @@ func (s *HttpServer) createStressAttack(c *gin.Context) {
 		return
 	}
 
-	attack.CompleteDefaults()
 	if err := attack.Validate(); err != nil {
 		err = core.ErrAttackConfigValidation.Wrap(err, "attack config validation failed")
 		handleError(c, err)
@@ -276,7 +323,6 @@ func (s *HttpServer) createFileAttack(c *gin.Context) {
 	}
 
 	attack.Kind = core.FileAttack
-	attack.CompleteDefaults()
 	if err := attack.Validate(); err != nil {
 		err = core.ErrAttackConfigValidation.Wrap(err, "attack config validation failed")
 		handleError(c, err)
@@ -339,7 +385,6 @@ func (s *HttpServer) createClockAttack(c *gin.Context) {
 		return
 	}
 
-	options.CompleteDefaults()
 	err := options.PreProcess()
 	if err != nil {
 		err = core.ErrAttackConfigValidation.Wrap(err, "attack config validation failed")

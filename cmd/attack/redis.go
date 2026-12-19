@@ -102,7 +102,7 @@ func NewRedisCachePenetrationCommand(dep fx.Option, options *core.RedisCommand) 
 func NewRedisCacheLimitCommand(dep fx.Option, options *core.RedisCommand) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "cache-limit",
-		Short: "Set the Redis maxmemory limit",
+		Short: "Set the Redis maxmemory limit with either --size or --percent",
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.RedisCacheLimitAction
 			utils.FxNewAppWithoutLog(dep, fx.Invoke(redisAttackF)).Run()
@@ -111,7 +111,7 @@ func NewRedisCacheLimitCommand(dep fx.Option, options *core.RedisCommand) *cobra
 
 	cmd.Flags().StringVarP(&options.Addr, "addr", "a", "", "Redis server address in host:port format")
 	cmd.Flags().StringVarP(&options.Password, "password", "p", "", "Redis server password")
-	cmd.Flags().StringVarP(&options.CacheSize, "size", "s", "0", "Redis maxmemory value, such as 1048576 or 1mb (0 removes the limit)")
+	cmd.Flags().StringVarP(&options.CacheSize, "size", "s", "", "Redis maxmemory value, such as 1048576 or 1mb (0 removes the limit)")
 	cmd.Flags().StringVarP(&options.Percent, "percent", "", "", "Percentage of the current maxmemory limit, such as 50% or 125%")
 
 	return cmd
@@ -130,7 +130,7 @@ func NewRedisCacheExpirationCommand(dep fx.Option, options *core.RedisCommand) *
 	cmd.Flags().StringVarP(&options.Addr, "addr", "a", "", "Redis server address in host:port format")
 	cmd.Flags().StringVarP(&options.Password, "password", "p", "", "Redis server password")
 	cmd.Flags().StringVarP(&options.Key, "key", "k", "", "Exact key to expire, or empty for all keys in the default database")
-	cmd.Flags().StringVarP(&options.Expiration, "expiration", "", "0", "Expiration delay, such as 5s or 30m (0 requests immediate expiration)")
+	cmd.Flags().StringVarP(&options.Expiration, "expiration", "", "", "Required expiration delay, such as 5s or 30m (0 requests immediate expiration)")
 	cmd.Flags().StringVarP(&options.Option, "option", "", "", "Expiration condition: NX, XX, GT, or LT")
 
 	return cmd

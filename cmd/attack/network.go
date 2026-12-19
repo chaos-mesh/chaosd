@@ -62,9 +62,9 @@ func NewNetworkDelayCommand(dep fx.Option, options *core.NetworkCommand) *cobra.
 
 	cmd.Flags().StringVarP(&options.Latency, "latency", "l", "",
 		"Outgoing packet delay, e.g. 100ms or 1s (required)")
-	cmd.Flags().StringVarP(&options.Jitter, "jitter", "j", "",
+	cmd.Flags().StringVarP(&options.Jitter, "jitter", "j", options.Jitter,
 		"Variation in packet delay, e.g. 10ms")
-	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", "0", "Delay correlation as a percentage, from 0 to 100")
+	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", options.Correlation, "Delay correlation as a percentage, from 0 to 100")
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
 	cmd.Flags().StringVarP(&options.EgressPort, "egress-port", "e", "",
 		"Filter outgoing traffic by destination ports, e.g. 80,8001:8010; "+
@@ -94,7 +94,7 @@ func NewNetworkLossCommand(dep fx.Option, options *core.NetworkCommand) *cobra.C
 	}
 
 	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to drop, from 0 to 100")
-	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", "0", "Packet loss correlation as a percentage, from 0 to 100")
+	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", options.Correlation, "Packet loss correlation as a percentage, from 0 to 100")
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
 	cmd.Flags().StringVarP(&options.EgressPort, "egress-port", "e", "",
 		"Filter outgoing traffic by destination ports, e.g. 80,8001:8010; "+
@@ -123,7 +123,7 @@ func NewNetworkCorruptCommand(dep fx.Option, options *core.NetworkCommand) *cobr
 	}
 
 	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to corrupt, from 0 to 100")
-	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", "0", "Packet corruption correlation as a percentage, from 0 to 100")
+	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", options.Correlation, "Packet corruption correlation as a percentage, from 0 to 100")
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
 	cmd.Flags().StringVarP(&options.EgressPort, "egress-port", "e", "",
 		"Filter outgoing traffic by destination ports, e.g. 80,8001:8010; "+
@@ -152,7 +152,7 @@ func NetworkDuplicateCommand(dep fx.Option, options *core.NetworkCommand) *cobra
 	}
 
 	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to duplicate, from 0 to 100")
-	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", "0", "Packet duplication correlation as a percentage, from 0 to 100")
+	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", options.Correlation, "Packet duplication correlation as a percentage, from 0 to 100")
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
 	cmd.Flags().StringVarP(&options.EgressPort, "egress-port", "e", "",
 		"Filter outgoing traffic by destination ports, e.g. 80,8001:8010; "+
@@ -212,9 +212,19 @@ func NetworkDNSCommand(dep fx.Option, options *core.NetworkCommand) *cobra.Comma
 }
 
 func NewNetworkBandwidthCommand(dep fx.Option, options *core.NetworkCommand) *cobra.Command {
+	var peakrate uint64
+	var minburst uint32
 	cmd := &cobra.Command{
 		Use:   "bandwidth",
 		Short: "Limit outgoing network bandwidth",
+		PreRun: func(cmd *cobra.Command, _ []string) {
+			if cmd.Flags().Changed("peakrate") {
+				options.Peakrate = &peakrate
+			}
+			if cmd.Flags().Changed("minburst") {
+				options.Minburst = &minburst
+			}
+		},
 
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.NetworkBandwidthAction
@@ -226,8 +236,8 @@ func NewNetworkBandwidthCommand(dep fx.Option, options *core.NetworkCommand) *co
 	cmd.Flags().StringVarP(&options.Rate, "rate", "r", "", "Bandwidth limit in bytes per second with a bps, kbps, mbps, gbps, or tbps suffix (required)")
 	cmd.Flags().Uint32VarP(&options.Limit, "limit", "l", 0, "Maximum queued data in bytes (required, greater than 0)")
 	cmd.Flags().Uint32VarP(&options.Buffer, "buffer", "b", 0, "Maximum burst size in bytes (required, greater than 0)")
-	cmd.Flags().Uint64VarP(options.Peakrate, "peakrate", "", 0, "Optional peak transmission rate in bits per second; use with --minburst")
-	cmd.Flags().Uint32VarP(options.Minburst, "minburst", "m", 0, "Peak-rate burst size in bytes; use with --peakrate")
+	cmd.Flags().Uint64VarP(&peakrate, "peakrate", "", 0, "Optional peak transmission rate in bits per second; use with --minburst")
+	cmd.Flags().Uint32VarP(&minburst, "minburst", "m", 0, "Peak-rate burst size in bytes; use with --peakrate")
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect")
 	cmd.Flags().StringVarP(&options.IPAddress, "ip", "i", "", "Filter traffic by comma-separated IP addresses or CIDR ranges")
 	cmd.Flags().StringVarP(&options.Hostname, "hostname", "H", "", "Filter traffic by comma-separated hostnames")

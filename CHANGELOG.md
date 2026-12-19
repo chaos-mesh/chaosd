@@ -8,7 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
-- New experiments require a valid UUID when a non-empty `--uid` (CLI) or `uid` (HTTP API) is supplied, and reject reusing a UID that belongs to an active experiment. Omit `uid` (or leave it empty) to generate one automatically. Existing experiments remain searchable and recoverable by their original IDs.
+- Omit `--uid` (CLI) or `uid` (HTTP API) to generate a UUID. An explicit UID must be a valid UUID and cannot belong to an active experiment. Existing experiments remain searchable and recoverable by their original IDs.
+- Only omitted inputs receive defaults. Explicit zero is rejected for JVM ports, memory workers, file append counts, HTTP selector ports, and bandwidth peak settings. The HTTP API rejects `null` fields. Omit optional paths, schedules, durations, clock IDs, and network timing parameters instead of passing empty strings.
+- Redis `cache-limit` and disk fill accept exactly one of size and percentage. Redis `cache-expiration` requires an explicit expiration. Use `--size 0` to remove the Redis memory limit or `--expiration 0` to expire keys immediately.
+- Process attacks require a positive signal. Clock attacks require a positive PID. The CLI rejects extra positional arguments, including a separate boolean value such as `--fallocate false`. Use `--fallocate=false`.
 - CPU stress now requires both `load` (1–100) and `workers` (nonzero) in the CLI and HTTP API. To retain the previous CLI defaults, pass `--load 10 --workers 1`.
 - Memory stress requires a positive size without whitespace, such as `100MiB` or `25%`. Disk sizes must be positive and fit in a signed 64-bit byte count.
 - Use Go durations such as `500ms` or `1m30s` for network `down` and `flood`, HTTP delays, and JVM latency. Immediate `down` and `flood` also accept bare seconds, and JVM latency still accepts integer milliseconds. Scheduled attacks require a positive duration except for HTTP `request`. Disk reads and writes require a positive duration when supplied.
@@ -17,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- HTTP `request` disables connection reuse unless `enable-conn-pool` is enabled.
 - Network `dns` maps only the requested hostname and preserves aliases, comments, file ownership, and permissions. Supply a hostname and IP address, a DNS server address, or both; only an explicit `dns-server` changes `/etc/resolv.conf` (the former default `123.123.123.123` is no longer applied automatically). Hosts-only and resolver-only DNS experiments can run together while conflicting DNS experiments are rejected.
 - Starting or recovering network experiments preserves TCP exceptions, rule order, interfaces, and bandwidth units, and isolates IP sets by hashing the full experiment UID. Multi-interface filtered traffic control collisions are rejected with HTTP 400.
 - Persist recovery snapshots per scheduled experiment run so scheduled attacks recover using each run's captured state.

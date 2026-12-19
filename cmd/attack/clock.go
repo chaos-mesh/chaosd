@@ -36,7 +36,7 @@ func NewClockAttackCommand(uid *string) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "clock attack",
+		Use:   "clock",
 		Short: "Shift a process clock (Linux amd64 only)",
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.ClockAction
@@ -46,7 +46,7 @@ func NewClockAttackCommand(uid *string) *cobra.Command {
 
 	cmd.Flags().IntVarP(&options.Pid, "pid", "p", 0, "Target process ID")
 	cmd.Flags().StringVarP(&options.TimeOffset, "time-offset", "t", "", "Signed time offset, such as 500ms, -5s, or 1h30m")
-	cmd.Flags().StringVarP(&options.ClockIdsSlice, "clock-ids-slice", "c", "CLOCK_REALTIME",
+	cmd.Flags().StringVarP(&options.ClockIdsSlice, "clock-ids-slice", "c", options.ClockIdsSlice,
 		"Comma-separated clock IDs without spaces, such as CLOCK_REALTIME,CLOCK_MONOTONIC")
 	return cmd
 }

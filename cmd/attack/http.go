@@ -82,7 +82,12 @@ func setTarget(cmd *cobra.Command, o *core.HTTPAttackOption) {
 }
 
 func setSelector(cmd *cobra.Command, c *core.HTTPAttackOption) {
-	cmd.Flags().Int32Var(&c.Port, "port", 0, "Match the destination TCP port")
+	port := cmd.Flags().Int32("port", 0, "Match the destination TCP port (1-65535)")
+	cmd.PreRun = func(cmd *cobra.Command, _ []string) {
+		if cmd.Flags().Changed("port") {
+			c.Port = port
+		}
+	}
 	cmd.Flags().StringVar(&c.Path, "path", "",
 		"Match the request URI path; supports wildcards")
 	cmd.Flags().StringVarP(&c.Method, "method", "m", "", "Match the HTTP method, e.g. GET or POST")

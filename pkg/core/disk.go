@@ -115,6 +115,9 @@ func (opt *DiskOption) PreProcess() (*DiskAttackConfig, error) {
 		return nil, err
 	}
 
+	if opt.Size != "" && opt.Percent != "" {
+		return nil, errors.New("only one of size and percent can be set")
+	}
 	if opt.PayloadProcessNum == 0 && (opt.Action != DiskFillAction || !opt.FillByFallocate) {
 		return nil, errors.New("payload process count must be positive")
 	}

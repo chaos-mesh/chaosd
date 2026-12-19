@@ -36,7 +36,7 @@ func NewUserDefinedCommand(uid *string) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "user-defined <subcommand>",
+		Use:   "user-defined",
 		Short: "Run custom attack and recovery commands",
 		Run: func(*cobra.Command, []string) {
 			options.CompleteDefaults()

@@ -31,7 +31,7 @@ func NewJVMAttackCommand(uid *string) *cobra.Command {
 	}
 
 	var common core.JVMCommonSpec
-	cmd.PersistentFlags().IntVarP(&common.Port, "port", "", 9288, "Byteman agent port")
+	cmd.PersistentFlags().IntVarP(&common.Port, "port", "", core.DefaultJVMPort, "Byteman agent port (1-65535)")
 	cmd.PersistentFlags().IntVarP(&common.Pid, "pid", "", 0, "PID of the Java process to attach to")
 
 	addAttackSubcommands(cmd, core.NewJVMCommand, func(options *core.JVMCommand) {

@@ -66,7 +66,6 @@ func TestStressMemSizeArguments(t *testing.T) {
 		err := cmd.ValidateArgs(cmd.Flags().Args())
 		if err == nil {
 			options.Action = core.StressMemAction
-			options.CompleteDefaults()
 			err = options.Validate()
 		}
 		if (err == nil) != tc.valid {

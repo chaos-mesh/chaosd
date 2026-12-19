@@ -73,14 +73,17 @@ func (r *RedisCommand) Validate() error {
 		if strings.TrimSpace(r.CacheSize) == "" && r.Percent == "" {
 			return errors.New("cacheSize or percent is required")
 		}
-		if r.CacheSize != "" && r.CacheSize != "0" && r.Percent != "" {
-			return errors.New("only one of cachesize and percent can be set")
+		if r.CacheSize != "" && r.Percent != "" {
+			return errors.New("only one of cacheSize and percent can be set")
 		}
 		if r.Percent != "" {
 			_, err := r.cachePercentage()
 			return err
 		}
 	case RedisCacheExpirationAction:
+		if r.Expiration == "" {
+			return errors.New("expiration is required")
+		}
 		if expiration, err := time.ParseDuration(r.Expiration); err != nil || expiration < 0 {
 			return errors.New("expiration must be a non-negative duration")
 		}

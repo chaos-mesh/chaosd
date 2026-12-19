@@ -56,7 +56,6 @@ func NewStressCPUCommand(dep fx.Option, options *core.StressCommand) *cobra.Comm
 		Short: "Generate continuous CPU load",
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.StressCPUAction
-			options.CompleteDefaults()
 			utils.FxNewAppWithoutLog(dep, fx.Invoke(stressAttackF)).Run()
 		},
 	}
@@ -77,12 +76,11 @@ func NewStressMemCommand(dep fx.Option, options *core.StressCommand) *cobra.Comm
 		Args:  cobra.NoArgs,
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.StressMemAction
-			options.CompleteDefaults()
 			utils.FxNewAppWithoutLog(dep, fx.Invoke(stressAttackF)).Run()
 		},
 	}
 
-	cmd.Flags().IntVarP(&options.Workers, "workers", "w", 1, "Number of stress workers")
+	cmd.Flags().IntVarP(&options.Workers, "workers", "w", core.DefaultMemoryWorkers, "Number of memory workers (must be positive)")
 	cmd.Flags().StringVarP(&options.Size, "size", "s", "", "Total memory to allocate across workers. Write sizes without spaces, e.g. 100MiB or 25%. Bare numbers are bytes.")
 	_ = cmd.MarkFlagRequired("size")
 	cmd.Flags().StringSliceVarP(&options.Options, "options", "o", []string{}, "Additional memStress options, separated by commas")

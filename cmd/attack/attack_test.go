@@ -30,12 +30,37 @@ func TestAttackUID(t *testing.T) {
 		{nil, true},
 		{[]string{"--uid", "12345678-1234-4abc-8000-000000000001"}, true},
 		{[]string{"--uid=demo"}, false},
-		{[]string{"--uid="}, true},
+		{[]string{"--uid="}, false},
 	} {
 		cmd := NewAttackCommand()
 		cmd.SilenceErrors, cmd.SilenceUsage = true, true
 		ran := false
 		cmd.AddCommand(&cobra.Command{Use: "probe", Run: func(*cobra.Command, []string) { ran = true }})
+		cmd.SetArgs(append([]string{"probe"}, tc.args...))
+		err := cmd.Execute()
+		if (err == nil) != tc.valid || ran != tc.valid {
+			t.Errorf("args %q: ran=%v, err=%v", tc.args, ran, err)
+		}
+	}
+}
+
+func TestAttackFlagGuards(t *testing.T) {
+	for _, tc := range []struct {
+		args  []string
+		valid bool
+	}{
+		{[]string{"--fallocate=false"}, true},
+		{[]string{"--fallocate", "false"}, false},
+		{[]string{"--path", "/tmp/a"}, true},
+		{[]string{"--path", ""}, false},
+	} {
+		cmd := NewAttackCommand()
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		ran := false
+		probe := &cobra.Command{Use: "probe", Run: func(*cobra.Command, []string) { ran = true }}
+		probe.Flags().Bool("fallocate", true, "")
+		probe.Flags().String("path", "", "")
+		cmd.AddCommand(probe)
 		cmd.SetArgs(append([]string{"probe"}, tc.args...))
 		err := cmd.Execute()
 		if (err == nil) != tc.valid || ran != tc.valid {

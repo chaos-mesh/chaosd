@@ -36,7 +36,7 @@ func NewVMAttackCommand(uid *string) *cobra.Command {
 	)
 
 	cmd := &cobra.Command{
-		Use:   "vm attack",
+		Use:   "vm",
 		Short: "Force-stop a virtual machine with virsh destroy",
 		Run: func(*cobra.Command, []string) {
 			options.Action = core.VMAction

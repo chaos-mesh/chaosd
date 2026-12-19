@@ -32,7 +32,7 @@ type ProcessCommand struct {
 	// Process defines the process name or the process ID.
 	Process    string `json:"process,omitempty"`
 	Signal     int    `json:"signal,omitempty"`
-	PIDs       []int
+	PIDs       []int  `json:",omitempty"`
 	RecoverCmd string `json:"recoverCmd,omitempty"`
 	// TODO: support these feature
 	// Newest       bool
@@ -50,7 +50,10 @@ func (p *ProcessCommand) Validate() error {
 		return errors.New("process not provided")
 	}
 
-	// TODO: validate signal
+	// Signal zero only probes the process and cannot inject a fault.
+	if p.Signal <= 0 {
+		return errors.New("signal must be positive")
+	}
 
 	return nil
 }

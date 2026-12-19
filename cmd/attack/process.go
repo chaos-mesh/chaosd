@@ -61,7 +61,7 @@ func NewProcessKillCommand(dep fx.Option, options *core.ProcessCommand) *cobra.C
 	}
 
 	cmd.Flags().StringVarP(&options.Process, "process", "p", "", "Process ID or exact process name (selects all matching processes)")
-	cmd.Flags().IntVarP(&options.Signal, "signal", "s", 9, "Signal number to send")
+	cmd.Flags().IntVarP(&options.Signal, "signal", "s", 9, "Positive signal number to send")
 	cmd.Flags().StringVarP(&options.RecoverCmd, "recover-cmd", "r", "", "Bash command to start on recovery (needed to recover signals other than SIGSTOP)")
 
 	return cmd
