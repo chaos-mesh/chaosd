@@ -45,10 +45,12 @@ const nicDownMarker = "chaosd-network-down"
 // recovery `up`. The trap reaps sleep itself and leaves no orphan behind.
 //
 // Arguments: $1 device, $2 address, $3 seconds, $4 gate timeout, $5 UID.
-const nicDownScript = `trap '[ -n "$!" ] && kill "$!" 2>/dev/null; wait; exit 143' TERM
+const nicDownScript = `sleep_pid=""
+trap '[ -n "$sleep_pid" ] && kill "$sleep_pid" 2>/dev/null; wait; exit 143' TERM
 read -r -t "$4" _ || true
 ifconfig "$1" down || exit 1
-sleep "$3" & wait "$!"
+sleep "$3" & sleep_pid=$!; wait "$sleep_pid"; sleep_pid=""
+trap - TERM
 ifconfig "$1" "$2" up`
 
 const nicDownArgs = 9 // bash -c script marker device address duration timeout uid

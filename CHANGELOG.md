@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
-- **Network `down`:** Run timed network `down` asynchronously so HTTP requests return before the interface goes down (avoiding 5s client timeouts on single-NIC hosts and Chaos Mesh retry loops), persist the helper PID so early recovery stops the pending restoration cleanly without races or zombies, and validate interface names before running `ifconfig`.
+- **Network `down`:** Run timed network `down` asynchronously in both HTTP and CLI modes so HTTP requests return before the interface goes down (avoiding 5s client timeouts on single-NIC hosts and Chaos Mesh retry loops) and CLI `chaosd attack network down` returns immediately instead of blocking for the duration; persist the helper PID so early recovery stops the pending restoration cleanly without races or zombies, and validate interface names before running `ifconfig`. [#320](https://github.com/chaos-mesh/chaosd/pull/320)
 
 ## [1.7.0] - 2026-12-20
 
