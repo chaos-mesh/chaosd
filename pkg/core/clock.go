@@ -68,6 +68,8 @@ func (opt *ClockOption) PreProcess() error {
 	if opt.Pid <= 0 {
 		return fmt.Errorf("pid must be positive")
 	}
+	opt.ClockIdsSlice = strings.TrimSpace(opt.ClockIdsSlice)
+	opt.TimeOffset = strings.TrimSpace(opt.TimeOffset)
 	if opt.ClockIdsSlice == "" {
 		return fmt.Errorf("clock-ids-slice must not be empty")
 	}
@@ -84,10 +86,6 @@ func (opt *ClockOption) PreProcess() error {
 	if err != nil {
 		log.Error("error while converting clock ids to mask", zap.Error(err))
 		return err
-	}
-	if clockIDsMask == 0 {
-		log.Error("clock ids must not be empty")
-		return fmt.Errorf("clock ids must not be empty")
 	}
 	opt.ClockIdsMask = clockIDsMask
 

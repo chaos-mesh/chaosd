@@ -244,20 +244,9 @@ func TestHostAttackRoute(t *testing.T) {
 		fmt.Sprintf(`{"uid":%q,"action":"shutdown"}`, uuid.NewString()), http.StatusInternalServerError)
 }
 
-type stressRouteAttack struct {
-	delivered core.StressCommand
-}
-
-func (s *stressRouteAttack) Attack(options core.AttackConfig, _ chaosd.Environment) error {
-	s.delivered = *options.(*core.StressCommand)
-	return nil
-}
-
-func (*stressRouteAttack) Recover(core.Experiment, chaosd.Environment) error { return nil }
-
 func TestStressAttackRoute(t *testing.T) {
 	original := chaosd.StressAttack
-	attack := &stressRouteAttack{}
+	attack := &captureAttack{}
 	chaosd.StressAttack = attack
 	t.Cleanup(func() { chaosd.StressAttack = original })
 	router, _ := newAttackRouter(t)
@@ -270,7 +259,6 @@ func TestStressAttackRoute(t *testing.T) {
 		`{"action":"mem","size":"1c"}`,
 		`{"action":"mem","size":"1MiB1KiB"}`,
 		`{"action":"mem","size":"1 MiB"}`,
-		`{"action":"mem","size":"100MiB "}`,
 		`{"action":"mem","size":"12.5%"}`,
 		`{"action":"mem","size":"100MiB","time":""}`,
 		`{"action":"mem","size":"100MiB","time":"-5s"}`,
@@ -298,19 +286,19 @@ func TestStressAttackRoute(t *testing.T) {
 	for _, tc := range []struct {
 		body          string
 		load, workers int
-		ramp          string
+		size, ramp    string
 	}{
-		{`{"action":"cpu","workers":1,"load":1,"options":["--cpu-method sqrt"]}`, 1, 1, ""},
-		{`{"action":"cpu","workers":-1,"load":100}`, 100, -1, ""},
-		{`{"action":"mem","size":"100MiB"}`, 0, 1, "0s"},
-		{`{"action":"mem","size":"1024"}`, 0, 1, "0s"},
-		{`{"action":"mem","size":"1024B","time":"0s"}`, 0, 1, "0s"},
-		{`{"action":"mem","size":"1M"}`, 0, 1, "0s"},
-		{`{"action":"mem","size":"100MiB","workers":2,"time":"5s"}`, 0, 2, "5s"},
+		{`{"action":"cpu","workers":1,"load":1,"options":["--cpu-method sqrt"]}`, 1, 1, "", ""},
+		{`{"kind":"process","action":"cpu","workers":-1,"load":100}`, 100, -1, "", ""},
+		{`{"action":"mem","size":"100MiB"}`, 0, 1, "100MiB", "0s"},
+		{`{"action":"mem","size":"1024"}`, 0, 1, "1024", "0s"},
+		{`{"action":"mem","size":"1024B","time":"0s"}`, 0, 1, "1024B", "0s"},
+		{`{"action":"mem","size":"1M"}`, 0, 1, "1M", "0s"},
+		{`{"action":"mem","size":" 100MiB ","workers":2,"time":" 5s "}`, 0, 2, "100MiB", "5s"},
 	} {
 		requestAttack(t, router, http.MethodPost, path, tc.body, http.StatusOK)
-		if got := attack.delivered; got.Load != tc.load || got.Workers != tc.workers || got.Time != tc.ramp {
-			t.Errorf("%s: got load=%d workers=%d time=%q", tc.body, got.Load, got.Workers, got.Time)
+		if got := attack.delivered.(*core.StressCommand); got.AttackKind() != core.StressAttack || got.Load != tc.load || got.Workers != tc.workers || got.Size != tc.size || got.Time != tc.ramp {
+			t.Errorf("%s: got kind=%q load=%d workers=%d size=%q time=%q", tc.body, got.AttackKind(), got.Load, got.Workers, got.Size, got.Time)
 		}
 	}
 }
@@ -329,7 +317,7 @@ func (*captureAttack) Recover(core.Experiment, chaosd.Environment) error { retur
 func TestAttackInputRoutes(t *testing.T) {
 	attack := &captureAttack{}
 	for _, target := range []*chaosd.AttackType{
-		&chaosd.ProcessAttack, &chaosd.StressAttack, &chaosd.NetworkAttack, &chaosd.DiskServerAttack,
+		&chaosd.ProcessAttack, &chaosd.NetworkAttack, &chaosd.DiskServerAttack,
 		&chaosd.JVMAttack, &chaosd.KafkaAttack, &chaosd.RedisAttack, &chaosd.VMAttack,
 		&chaosd.FileAttack, &chaosd.HTTPAttack, &chaosd.ClockAttack, &chaosd.UserDefinedAttack,
 	} {
@@ -338,8 +326,8 @@ func TestAttackInputRoutes(t *testing.T) {
 		t.Cleanup(func() { *target = original })
 	}
 	router, _ := newAttackRouter(t)
-	const flood = `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","duration":"10"`
-	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":"1mbps","limit":1,"buffer":1`
+	const flood = `{"action":"flood","ip-address":"127.0.0.1","port":"5001","duration":"10","rate":" 10M, 1M "`
+	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":" 10Mbps ","limit":1,"buffer":1`
 	write := fmt.Sprintf(`{"action":"write-payload","path":%q,"size":"1M"`, t.TempDir())
 	sentinelConf := filepath.Join(t.TempDir(), "sentinel.conf")
 	if err := os.WriteFile(sentinelConf, []byte("port 26379\n"), 0600); err != nil {
@@ -361,19 +349,26 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"network", flood + `,"parallel":0}`},
 		{"network", `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"1m"}`},
 		{"network", `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"0","duration":"1s"}`},
+		{"network", `{"action":"down","device":"eth0","schedule":"  ","duration":"1s"}`},
 		{"network", `{"action":"down","device":"eth0","duration":"-1"}`},
 		{"network", `{"action":"delay","device":"eth0","latency":"1s","source-port":"-1","ip-protocol":"tcp"}`},
 		{"redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"-1"}`},
 		{"network", `{"action":"down","device":"eth0","duration":"abc"}`},
 		{"network", `{"action":"loss","device":"eth0","percent":"NaN","correlation":"0"}`},
+		{"network", `{"action":"delay","device":"eth0","latency":" "}`},
 		{"network", `{"action":"delay","device":"eth0","latency":"-1ms"}`},
 		{"network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"-1ms"}`},
+		{"http", `{"action":"request","url":"http://example.test","count":1,"schedule":" "}`},
 		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"-1ms"}`},
 		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"500ms","schedule":"* * * * *"}`},
 		{"clock", fmt.Sprintf(`{"pid":%d,"time-offset":"-1s","schedule":"* * * * *"}`, os.Getpid())},
 		{"jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":"invalid"}`},
 		{"network", `{"action":"bandwidth","rate":"1mbps","limit":1,"buffer":1}`},
 		{"network", bandwidth + `,"ip-address":"not-an-ip"}`},
+		{"network", bandwidth + `,"ip-address":" "}`},
+		{"network", `{"action":"delay","device":"eth0","latency":"1s","ip-protocol":" "}`},
+		{"redis", `{"action":"expiration","addr":"localhost:6379","expiration":"5s","option":" "}`},
+		{"http", `{"action":"abort","target":"Response","proxy_ports":[80],"code":" "}`},
 		{"network", bandwidth + `,"peakrate":1}`},
 		{"network", bandwidth + `,"minburst":1}`},
 		{"disk", write + `,"payload-process-num":0}`},
@@ -411,11 +406,16 @@ func TestAttackInputRoutes(t *testing.T) {
 	if cmd := post("network", `{"action":"dns","dns-domain-name":"example.test","dns-ip":"192.0.2.1"}`).(*core.NetworkCommand); cmd.DNSServer != "" {
 		t.Errorf("hosts mapping also set DNS server %q", cmd.DNSServer)
 	}
-	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 {
-		t.Errorf("parallel = %d", cmd.Parallel)
+	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 || cmd.Rate != "10M, 1M" {
+		t.Errorf("parallel = %d, rate = %q", cmd.Parallel, cmd.Rate)
 	}
-	if got := post("network", `{"kind":"stress","action":"delay","device":"eth0","latency":"1s","jitter":"0s"}`).AttackKind(); got != core.NetworkAttack {
-		t.Errorf("network request dispatched as %q", got)
+	delayCmd := post("network", `{"kind":"stress","action":"delay","device":" eth0 ","latency":"1s","jitter":"0s","hostname":" db,cache ","ip-protocol":" tcp ","accept-tcp-flags":" SYN,ACK SYN "}`).(*core.NetworkCommand)
+	if delayCmd.AttackKind() != core.NetworkAttack || delayCmd.Device != "eth0" || delayCmd.IPProtocol != "tcp" || delayCmd.Hostname != "db,cache" || delayCmd.AcceptTCPFlags != "SYN,ACK SYN" {
+		t.Errorf("unexpected network delay command: %+v", delayCmd)
+	}
+	redis := post("redis", `{"action":"expiration","addr":"/tmp/my redis.sock ","key":" ","expiration":" 5s ","option":" NX "}`).(*core.RedisCommand)
+	if redis.Addr != "/tmp/my redis.sock " || redis.Key != " " || redis.Expiration != "5s" || redis.Option != "NX" {
+		t.Errorf("addr=%q key=%q expiration=%q option=%q", redis.Addr, redis.Key, redis.Expiration, redis.Option)
 	}
 	delay := post("http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1.5s"}`).(*core.HTTPAttackConfig)
 	if got := delay.Config.Rules[0].Actions.Delay; got == nil || *got != "1500ms" {
@@ -428,7 +428,9 @@ func TestAttackInputRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	post("http", string(reqBody))
-	post("network", bandwidth+"}")
+	if cmd := post("network", bandwidth+"}").(*core.NetworkCommand); cmd.Rate != "10Mbps" {
+		t.Errorf("bandwidth rate = %q", cmd.Rate)
+	}
 	post("network", bandwidth+`,"peakrate":10,"minburst":1}`)
 	if cmd := post("disk", write+"}").(*core.DiskAttackConfig); cmd.Kind != core.DiskServerAttack || len(*cmd.DdOptions) != 2 {
 		t.Errorf("expected one worker and remainder for disk-server: %+v", cmd)
@@ -440,7 +442,7 @@ func TestAttackInputRoutes(t *testing.T) {
 		t.Errorf("count = %d", cmd.Count)
 	}
 	post("file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":0}`)
-	for _, latency := range []string{"1500", `"1.5s"`} {
+	for _, latency := range []string{"1500", `" 1.5s "`} {
 		cmd := post("jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":`+latency+"}").(*core.JVMCommand)
 		if cmd.LatencyDuration != 1500 || !strings.Contains(cmd.RecoverData(), `"latency":1500`) {
 			t.Errorf("latency %s: %s", latency, cmd.RecoverData())
@@ -464,7 +466,6 @@ func TestAttackInputRoutes(t *testing.T) {
 	}
 	for _, tc := range []struct{ route, body, wantKind string }{
 		{"process", `{"kind":"stress","process":"1","signal":9}`, core.ProcessAttack},
-		{"stress", `{"kind":"process","action":"cpu","load":10,"workers":1}`, core.StressAttack},
 		{"disk", write + `,"kind":"process"}`, core.DiskServerAttack},
 		{"clock", fmt.Sprintf(`{"kind":"process","pid":%d,"time-offset":"1s"}`, os.Getpid()), core.ClockAttack},
 		{"http", `{"kind":"process","action":"request","url":"http://example.test","count":1}`, core.HTTPAttack},
@@ -518,7 +519,7 @@ func TestScheduledFloodRoute(t *testing.T) {
 	router, store := newAttackRouter(t)
 	uid := uuid.NewString()
 	requestAttack(t, router, http.MethodPost, "/api/attack/network",
-		fmt.Sprintf(`{"uid":%q,"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","schedule":"* * * * *","duration":"1m"}`, uid), http.StatusOK)
+		fmt.Sprintf(`{"uid":%q,"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","schedule":" @every 1h ","duration":" 1m "}`, uid), http.StatusOK)
 	exp, err := store.FindByUid(context.Background(), uid)
 	if err != nil {
 		t.Fatal(err)
@@ -532,8 +533,8 @@ func TestScheduledFloodRoute(t *testing.T) {
 	}
 	flood := cfg.(*core.NetworkCommand)
 	seconds, err := flood.IperfDuration()
-	if err != nil || seconds != "60" || flood.Duration != "1m" {
-		t.Errorf("iperf seconds = %q, scheduled duration = %q, error = %v", seconds, flood.Duration, err)
+	if err != nil || seconds != "60" || flood.Duration != "1m" || flood.Schedule != "@every 1h" {
+		t.Errorf("iperf seconds=%q duration=%q schedule=%q error=%v", seconds, flood.Duration, flood.Schedule, err)
 	}
 }
 

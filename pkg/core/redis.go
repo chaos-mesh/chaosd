@@ -59,7 +59,11 @@ func (r *RedisCommand) Validate() error {
 	if err := r.CommonAttackConfig.Validate(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(r.Addr) == "" {
+	// go-redis treats absolute paths as Unix sockets.
+	if !strings.HasPrefix(r.Addr, "/") {
+		r.Addr = strings.TrimSpace(r.Addr)
+	}
+	if r.Addr == "" {
 		return errors.New("addr of redis server is required")
 	}
 	switch r.Action {
@@ -70,27 +74,29 @@ func (r *RedisCommand) Validate() error {
 			return errors.New("request-num must be positive")
 		}
 	case RedisCacheLimitAction:
-		if strings.TrimSpace(r.CacheSize) == "" && r.Percent == "" {
-			return errors.New("cacheSize or percent is required")
-		}
-		if r.CacheSize != "" && r.Percent != "" {
-			return errors.New("only one of cacheSize and percent can be set")
-		}
 		if r.Percent != "" {
+			if r.CacheSize != "" {
+				return errors.New("only one of cacheSize and percent can be set")
+			}
+			r.Percent = strings.TrimSpace(r.Percent)
 			_, err := r.cachePercentage()
 			return err
 		}
+		if r.CacheSize == "" {
+			return errors.New("cacheSize or percent is required")
+		}
+		r.CacheSize = strings.TrimSpace(r.CacheSize)
 		return validateRedisCacheSize(r.CacheSize)
 	case RedisCacheExpirationAction:
-		if r.Expiration == "" {
-			return errors.New("expiration is required")
-		}
+		r.Expiration = strings.TrimSpace(r.Expiration)
 		if expiration, err := time.ParseDuration(r.Expiration); err != nil || expiration < 0 {
 			return errors.New("expiration must be a non-negative duration")
 		}
-		if r.Option != "" && !ValidOptions[r.Option] {
+		option := strings.TrimSpace(r.Option)
+		if r.Option != "" && !ValidOptions[option] {
 			return errors.New("option invalid")
 		}
+		r.Option = option
 	default:
 		return errors.Errorf("unsupported Redis action %s", r.Action)
 	}

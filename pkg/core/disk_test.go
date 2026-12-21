@@ -87,6 +87,7 @@ func TestDiskPreProcessDurationValidation(t *testing.T) {
 				invalid  bool
 			}{
 				{"", false},
+				{" ", true},
 				{"100ms", false},
 				{"0", true},
 				{"-1s", true},
@@ -132,12 +133,14 @@ func TestDiskSizeInputs(t *testing.T) {
 			_, err := opt.PreProcess()
 			assert.Error(t, err, percent)
 		}
+		opt.Duration = " 5s "
 		for _, percent := range []string{"50", "50%"} {
 			opt.Path, opt.Percent = dir, percent
 			cfg, err := opt.PreProcess()
 			if assert.NoError(t, err, percent) {
 				assert.Equal(t, opt.Kind, cfg.Kind)
 				assert.NotNil(t, cfg.FAllocateOption)
+				assert.Equal(t, "5s", cfg.Duration)
 			}
 		}
 	}
