@@ -293,8 +293,10 @@ func (n *NetworkCommand) validNetworkFlood() error {
 	}
 	// Validate just the mean rate. Leave units and any deviation to iperf.
 	mean, _, _ := strings.Cut(n.Rate, ",")
-	number := strings.TrimRightFunc(strings.TrimSpace(mean), unicode.IsLetter)
-	rate, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
+	number := strings.TrimRightFunc(mean, func(r rune) bool {
+		return ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z')
+	})
+	rate, err := strconv.ParseFloat(number, 64)
 	if err != nil || !(rate > 0) || math.IsInf(rate, 0) || strings.Contains(number, "_") {
 		return errors.New("rate must be positive, e.g. 1m or 1000pps")
 	}

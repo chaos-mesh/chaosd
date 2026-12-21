@@ -16,6 +16,8 @@ package core
 import (
 	"strings"
 	"testing"
+
+	"github.com/joomcode/errorx"
 )
 
 func TestRedisExpirationOptions(t *testing.T) {
@@ -76,8 +78,8 @@ func TestRedisCacheLimit(t *testing.T) {
 		{"9223372036854775807", "125%"},
 	} {
 		cmd := RedisCommand{OriginCacheSize: tc.current, Percent: tc.percent}
-		if got, err := cmd.CacheLimit(); err == nil {
-			t.Errorf("%s of %s produced an invalid limit %q", tc.percent, tc.current, got)
+		if got, err := cmd.CacheLimit(); !errorx.IsOfType(err, ErrAttackConfigValidation) {
+			t.Errorf("%s of %s: got %q, err = %v, want validation error", tc.percent, tc.current, got, err)
 		}
 	}
 	cmd := RedisCommand{OriginCacheSize: "1024", CacheSize: "0"}
