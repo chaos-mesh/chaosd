@@ -80,6 +80,7 @@ func (r *RedisCommand) Validate() error {
 			_, err := r.cachePercentage()
 			return err
 		}
+		return validateRedisCacheSize(r.CacheSize)
 	case RedisCacheExpirationAction:
 		if r.Expiration == "" {
 			return errors.New("expiration is required")
@@ -92,6 +93,28 @@ func (r *RedisCommand) Validate() error {
 		}
 	default:
 		return errors.Errorf("unsupported Redis action %s", r.Action)
+	}
+	return nil
+}
+
+// Redis uses decimal multiples for k/m/g and binary multiples for kb/mb/gb.
+var redisSizeUnits = map[string]uint64{
+	"": 1, "b": 1,
+	"k": 1_000, "m": 1_000_000, "g": 1_000_000_000,
+	"kb": 1 << 10, "mb": 1 << 20, "gb": 1 << 30,
+}
+
+func validateRedisCacheSize(size string) error {
+	if size == "0" {
+		return nil
+	}
+	suffix := strings.TrimLeft(size, "0123456789")
+	digits := strings.TrimSuffix(size, suffix)
+	unit, ok := redisSizeUnits[strings.ToLower(suffix)]
+	n, err := strconv.ParseUint(digits, 10, 64)
+	// Redis memtoull accepts up to 127 digits and units of at most two ASCII bytes.
+	if len(digits) > 127 || len(suffix) > 2 || !ok || err != nil || n == 0 || n > math.MaxUint64/unit {
+		return errors.New("cacheSize must be a positive Redis size such as 100mb, or 0 to remove the limit")
 	}
 	return nil
 }
@@ -115,13 +138,16 @@ func (r *RedisCommand) CacheLimit() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	current, err := strconv.ParseFloat(r.OriginCacheSize, 64)
+	current, err := strconv.ParseUint(r.OriginCacheSize, 10, 64)
 	if err != nil {
 		return "", err
 	}
-	size := math.Floor(current * percent / 100.0)
-	if math.IsInf(size, 0) || size > float64(math.MaxInt64) {
-		return "", errors.New("Redis cache limit exceeds the supported byte range")
+	size := math.Floor(float64(current) * percent / 100)
+	if size < 1 {
+		return "", ErrAttackConfigValidation.New("percentage must yield at least one byte, use an explicit size of 0 to remove the limit")
+	}
+	if size >= 1<<63 {
+		return "", ErrAttackConfigValidation.New("Redis cache limit exceeds the supported byte range")
 	}
 	return strconv.FormatInt(int64(size), 10), nil
 }

@@ -13,7 +13,10 @@
 
 package core
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestRedisExpirationOptions(t *testing.T) {
 	for _, option := range []string{"", "NX", "XX", "GT", "LT", "invalid"} {
@@ -66,15 +69,33 @@ func TestRedisCacheLimit(t *testing.T) {
 			t.Errorf("%s of %s = %s, want %s, err = %v", tc.percent, tc.current, got, tc.want, err)
 		}
 	}
-	cmd := RedisCommand{OriginCacheSize: "9223372036854775807", Percent: "125%"}
-	if _, err := cmd.CacheLimit(); err == nil {
-		t.Fatal("accepted an overflowing cache limit")
+	for _, tc := range []struct{ current, percent string }{
+		{"0", "50%"},
+		{"1", "50%"},
+		{"4611686018427387904", "200%"},
+		{"9223372036854775807", "125%"},
+	} {
+		cmd := RedisCommand{OriginCacheSize: tc.current, Percent: tc.percent}
+		if got, err := cmd.CacheLimit(); err == nil {
+			t.Errorf("%s of %s produced an invalid limit %q", tc.percent, tc.current, got)
+		}
+	}
+	cmd := RedisCommand{OriginCacheSize: "1024", CacheSize: "0"}
+	if got, err := cmd.CacheLimit(); err != nil || got != "0" || cmd.OriginCacheSize != "1024" {
+		t.Errorf("explicit zero: got %q, recovery size %q, err %v", got, cmd.OriginCacheSize, err)
 	}
 }
 
 func TestRedisInputs(t *testing.T) {
 	for _, cmd := range []RedisCommand{
 		{Action: RedisCacheLimitAction},
+		{Action: RedisCacheLimitAction, CacheSize: "-1"},
+		{Action: RedisCacheLimitAction, CacheSize: "0mb"},
+		{Action: RedisCacheLimitAction, CacheSize: "1.5mb"},
+		{Action: RedisCacheLimitAction, CacheSize: "1MiB"},
+		{Action: RedisCacheLimitAction, CacheSize: "1\u212a"}, // Kelvin sign, not an ASCII K
+		{Action: RedisCacheLimitAction, CacheSize: strings.Repeat("0", 127) + "1"},
+		{Action: RedisCacheLimitAction, CacheSize: "17179869184gb"},
 		{Action: RedisCacheLimitAction, Percent: "50"},
 		{Action: RedisCacheLimitAction, Percent: "1/2%"},
 		{Action: RedisCacheLimitAction, Percent: "NaN%"},
@@ -92,6 +113,8 @@ func TestRedisInputs(t *testing.T) {
 	}
 	for _, cmd := range []RedisCommand{
 		{Action: RedisCacheLimitAction, CacheSize: "0"},
+		{Action: RedisCacheLimitAction, CacheSize: "1024"},
+		{Action: RedisCacheLimitAction, CacheSize: "10Mb"},
 		{Action: RedisCacheExpirationAction, Expiration: "0"},
 		{Action: RedisCachePenetrationAction, RequestNum: 1},
 	} {

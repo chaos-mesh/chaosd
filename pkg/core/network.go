@@ -152,7 +152,7 @@ func (n *NetworkCommand) validNetworkBandwidth() error {
 		return errors.New("bandwidth requires a positive limit and buffer")
 	}
 	if rate, err := convertUnitToBytes(n.Rate); err != nil || rate == 0 {
-		return errors.New("bandwidth rate must be positive with a bps, kbps, mbps, gbps or tbps suffix")
+		return errors.New("bandwidth rate must be positive with a bps, kbps, mbps, gbps or tbps suffix and no spaces, e.g. 10mbps")
 	}
 	if (n.Peakrate == nil) != (n.Minburst == nil) {
 		return errors.New("peakrate and minburst must be set together")
@@ -253,31 +253,29 @@ func (n *NetworkCommand) validNetworkNICDown() error {
 	return err
 }
 
-func parseNonNegativeSeconds(value string) (float64, bool) {
-	seconds, err := strconv.ParseFloat(value, 64)
-	if err != nil || seconds < 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
-		return 0, false
+// Scheduled attacks require Go durations. Immediate attacks also accept bare seconds.
+// Leave Duration unchanged for scheduling and recovery.
+func (n *NetworkCommand) networkDurationSeconds() (float64, error) {
+	if d, err := time.ParseDuration(n.Duration); err == nil && d > 0 {
+		return d.Seconds(), nil
 	}
-	return seconds, true
+	if n.Cron() == "" {
+		seconds, err := strconv.ParseFloat(n.Duration, 64)
+		nanos := seconds * float64(time.Second)
+		if err == nil && nanos >= 1 && nanos < float64(math.MaxInt64) {
+			return seconds, nil
+		}
+	}
+	return 0, errors.New("duration must be positive, e.g. 500ms or 30s")
 }
 
 // NICDownDuration prepares the sleep argument before the interface is disabled.
-// Keep the original duration for scheduling and recovery.
 func (n *NetworkCommand) NICDownDuration() (string, error) {
-	if d, err := time.ParseDuration(n.Duration); err == nil {
-		if d > 0 || (d == 0 && n.Cron() == "") {
-			return strconv.FormatFloat(d.Seconds(), 'f', -1, 64), nil
-		}
+	seconds, err := n.networkDurationSeconds()
+	if err != nil {
+		return "", err
 	}
-	if n.Cron() == "" {
-		if n.Duration == "-1" {
-			return "-1", nil
-		}
-		if seconds, ok := parseNonNegativeSeconds(n.Duration); ok {
-			return strconv.FormatFloat(seconds, 'f', -1, 64), nil
-		}
-	}
-	return "", errors.New("invalid network down duration, e.g. 500ms or 1m30s")
+	return strconv.FormatFloat(seconds, 'f', -1, 64), nil
 }
 
 func (n *NetworkCommand) validNetworkFlood() error {
@@ -293,23 +291,28 @@ func (n *NetworkCommand) validNetworkFlood() error {
 	if n.BandwidthSpec == nil || strings.TrimSpace(n.Rate) == "" {
 		return errors.New("rate is required")
 	}
-	_, err := n.IperfDuration()
+	// Validate just the mean rate. Leave units and any deviation to iperf.
+	mean, _, _ := strings.Cut(n.Rate, ",")
+	number := strings.TrimRightFunc(strings.TrimSpace(mean), unicode.IsLetter)
+	rate, err := strconv.ParseFloat(strings.TrimSpace(number), 64)
+	if err != nil || !(rate > 0) || math.IsInf(rate, 0) || strings.Contains(number, "_") {
+		return errors.New("rate must be positive, e.g. 1m or 1000pps")
+	}
+	_, err = n.IperfDuration()
 	return err
 }
 
 // IperfDuration returns seconds for iperf without changing the scheduler's duration.
 func (n *NetworkCommand) IperfDuration() (string, error) {
-	if d, err := time.ParseDuration(n.Duration); err == nil {
-		if d > 0 || (d == 0 && n.Cron() == "") {
-			return strconv.FormatFloat(d.Seconds(), 'f', -1, 64), nil
-		}
+	seconds, err := n.networkDurationSeconds()
+	if err != nil {
+		return "", err
 	}
-	if n.Cron() == "" {
-		if seconds, ok := parseNonNegativeSeconds(n.Duration); ok {
-			return strconv.FormatFloat(seconds, 'f', -1, 64), nil
-		}
+	// iperf 2 truncates to whole centiseconds. Zero means unlimited.
+	if seconds < (10 * time.Millisecond).Seconds() {
+		return "", errors.New("flood duration must be at least 10ms")
 	}
-	return "", errors.New("flood duration must be positive (immediate floods also accept 0 for unlimited)")
+	return strconv.FormatFloat(seconds, 'f', -1, 64), nil
 }
 
 func (n *NetworkCommand) CompleteDefaults() {

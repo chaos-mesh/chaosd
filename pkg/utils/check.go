@@ -24,30 +24,18 @@ func CheckPorts(p string) bool {
 		return true
 	}
 
-	for p := range strings.SplitSeq(p, ",") {
-		if len(p) == 0 {
+	for port := range strings.SplitSeq(p, ",") {
+		start, end, isRange := strings.Cut(port, ":")
+		first, err := strconv.ParseUint(start, 10, 16)
+		if err != nil {
 			return false
 		}
-
-		ps := strings.Split(p, ":")
-		if len(ps) == 0 {
-			if _, err := strconv.Atoi(p); err != nil {
-				return false
-			}
-			continue
-		}
-
-		if len(ps) > 2 {
-			return false
-		}
-
-		for _, pp := range ps {
-			if _, err := strconv.Atoi(pp); err != nil {
+		if isRange {
+			if last, err := strconv.ParseUint(end, 10, 16); err != nil || last < first {
 				return false
 			}
 		}
 	}
-
 	return true
 }
 

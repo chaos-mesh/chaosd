@@ -230,7 +230,7 @@ func (s *HttpServer) createProcessAttack(c *gin.Context) {
 }
 
 // @Summary Create network attack.
-// @Description Create network attack.
+// @Description For down and flood, set a positive duration such as 30s. Flood requires at least 10ms and a positive iperf rate. Immediate runs also accept seconds. For bandwidth, use a rate without spaces such as 10mbps.
 // @Tags attack
 // @Produce json
 // @Param request body core.NetworkCommand true "Request body"
@@ -538,7 +538,7 @@ func (s *HttpServer) createVMAttack(c *gin.Context) {
 }
 
 // @Summary Create redis attack.
-// @Description For cacheLimit, percent scales the current maxmemory limit. For example, 125% raises the limit by 25%. Sentinel stop and restart default flushConfig to true.
+// @Description For cacheLimit, use cacheSize (e.g. 100mb or 0 to remove the limit) or a percentage of current maxmemory that yields at least one byte. Sentinel stop and restart default flushConfig to true.
 // @Tags attack
 // @Produce json
 // @Param request body core.RedisCommand true "Request body"

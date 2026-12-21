@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Network `down` and `flood` require an explicit positive duration. Replace `-1` and `0` with a finite duration. Floods require at least `10ms` and a positive iperf rate.
+- Write bandwidth rates without spaces (e.g. `10mbps`). Network port filters accept values from 0 to 65535 and reject reversed ranges.
+- Redis `cache-limit` validates sizes and rejects percentages that yield less than one byte. Use `--size 0` or `"cacheSize": "0"` to remove the limit.
+
 ## [1.7.0] - 2026-12-20
 
 ### Changed

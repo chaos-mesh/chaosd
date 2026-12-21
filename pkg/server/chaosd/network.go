@@ -65,10 +65,6 @@ func (n networkAttack) Attack(options core.AttackConfig, env Environment) error 
 			return perrors.WithStack(err)
 		}
 
-		if duration == "-1" {
-			return perrors.WithStack(exec.Command("ifconfig", attack.Device, "down").Run())
-		}
-
 		// Run the timed operation in a separate session so Ctrl+C in Chaosd's
 		// foreground process group cannot interrupt the wait or restoration.
 		const script = `ifconfig "$1" down && sleep "$3" && ifconfig "$1" "$2" up`
