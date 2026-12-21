@@ -12,6 +12,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Write bandwidth rates without spaces (e.g. `10mbps`). Network port filters accept values from 0 to 65535 and reject reversed ranges. [#319](https://github.com/chaos-mesh/chaosd/pull/319)
 - Redis `cache-limit` validates sizes and rejects percentages that yield less than one byte. Use `--size 0` or `"cacheSize": "0"` to remove the limit. [#319](https://github.com/chaos-mesh/chaosd/pull/319)
 
+### Fixed
+
+- **Network `down`:** Run timed network `down` asynchronously so HTTP requests return before the interface goes down (avoiding 5s client timeouts on single-NIC hosts and Chaos Mesh retry loops), persist the helper PID so early recovery stops the pending restoration cleanly without races or zombies, and validate interface names before running `ifconfig`.
+
 ## [1.7.0] - 2026-12-20
 
 ### Changed

@@ -258,6 +258,12 @@ func (s *HttpServer) createNetworkAttack(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, utils.AttackSuccessResponse(uid))
+	if attack.Action == core.NetworkNICDownAction {
+		// The interface may carry this response. Flush it before the
+		// helper is released to bring the interface down.
+		c.Writer.Flush()
+		s.chaos.ReleaseNICDown(uid)
+	}
 }
 
 // @Summary Create stress attack.

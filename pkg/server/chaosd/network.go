@@ -57,20 +57,7 @@ func (n networkAttack) Attack(options core.AttackConfig, env Environment) error 
 		return env.Chaos.applyNetworkRules(attack, env)
 
 	case core.NetworkNICDownAction:
-		duration, err := attack.NICDownDuration()
-		if err != nil {
-			return err
-		}
-		if err := env.Chaos.getNICIP(attack); err != nil {
-			return perrors.WithStack(err)
-		}
-
-		// Run the timed operation in a separate session so Ctrl+C in Chaosd's
-		// foreground process group cannot interrupt the wait or restoration.
-		const script = `ifconfig "$1" down && sleep "$3" && ifconfig "$1" "$2" up`
-		cmd := exec.Command("bash", "-c", script, "network-down", attack.Device, attack.IPAddress, duration)
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-		return perrors.WithStack(cmd.Run())
+		return env.Chaos.applyNICDown(attack, env)
 	case core.NetworkFloodAction:
 		return env.Chaos.applyFlood(attack)
 	}
@@ -376,7 +363,7 @@ func (n networkAttack) Recover(exp core.Experiment, env Environment) error {
 	case core.NetworkPortOccupiedAction:
 		return env.Chaos.recoverPortOccupied(attack, env.AttackUid)
 	case core.NetworkNICDownAction:
-		return env.Chaos.recoverNICDown(attack)
+		return env.Chaos.recoverNICDown(attack, env.AttackUid)
 	case core.NetworkFloodAction:
 		return env.Chaos.recoverFlood(attack)
 	}
@@ -492,16 +479,17 @@ func (s *Server) recoverPortOccupied(attack *core.NetworkCommand, _ string) erro
 	return nil
 }
 
-func (s *Server) recoverNICDown(attack *core.NetworkCommand) error {
-	NICUpCommand := fmt.Sprintf("ifconfig %s %s up", attack.Device, attack.IPAddress)
-
-	recoverCmd := exec.Command("bash", "-c", NICUpCommand)
-	_, err := recoverCmd.CombinedOutput()
-	if err != nil {
-		return perrors.WithStack(err)
+// recoverNICDown stops a pending helper, then brings the interface up.
+// Repeating it is harmless once the interface is up.
+func (s *Server) recoverNICDown(attack *core.NetworkCommand, uid string) error {
+	if err := s.stopNICDown(uid, int(attack.NICDownPid)); err != nil {
+		return err
 	}
-
-	return nil
+	args := []string{attack.Device}
+	if attack.IPAddress != "" {
+		args = append(args, attack.IPAddress)
+	}
+	return runIfconfig(append(args, "up")...)
 }
 
 func (s *Server) recoverFlood(attack *core.NetworkCommand) error {
@@ -537,26 +525,14 @@ func (s *Server) recoverFlood(attack *core.NetworkCommand) error {
 // not using net.Interfaces() is that net.Interfaces() can't get
 // sub interfaces.
 func (s *Server) getNICIP(attack *core.NetworkCommand) error {
-	getIPCommand := fmt.Sprintf("ifconfig %s | awk '/inet\\>/ {print $2}'", attack.Device)
-
-	cmd := exec.Command("bash", "-c", getIPCommand)
-	stdout, err := cmd.StdoutPipe()
+	output, err := exec.Command("ifconfig", attack.Device).Output()
 	if err != nil {
-		return perrors.WithStack(err)
+		return perrors.Annotatef(err, "query network interface %s", attack.Device)
 	}
-
-	if err = cmd.Start(); err != nil {
-		return perrors.WithStack(err)
+	ip := parseIfconfigIPv4(output)
+	if ip == "" {
+		return perrors.Errorf("network interface %s has no IPv4 address", attack.Device)
 	}
-
-	stdoutBytes := make([]byte, 1024)
-	_, err = stdout.Read(stdoutBytes)
-	if err != nil {
-		return perrors.WithStack(err)
-	}
-	// When stdoutBytes is converted to string, the string will be IPAddress with a few unnecessary
-	// zeros, which makes IPAddress' format wrong, so the trailing zeros needs to be trimmed.
-	attack.IPAddress = strings.TrimRight(string(stdoutBytes), "\n\x00")
-
+	attack.IPAddress = ip
 	return nil
 }
