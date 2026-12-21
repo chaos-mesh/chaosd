@@ -99,7 +99,7 @@ func TestSubcommandDefaults(t *testing.T) {
 		{[]string{"kafka", "fill"}, "config", "/etc/kafka/server.properties"},
 		{[]string{"network", "dns"}, "dns-server", ""},
 		{[]string{"network", "down"}, "duration", ""},
-		{[]string{"network", "flood"}, "duration", "99999999"},
+		{[]string{"network", "flood"}, "duration", ""},
 		{[]string{"network", "flood"}, "parallel", "1"},
 		{[]string{"http", "request"}, "count", "1"},
 		{[]string{"jvm", "mysql"}, "mysql-connector-version", ""},

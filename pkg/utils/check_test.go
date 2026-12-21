@@ -39,6 +39,11 @@ func TestCheckPorts(t *testing.T) {
 			ports:         "2333,2334",
 			expectedValue: true,
 		},
+		{"port boundaries", "0,80:443,65535", true},
+		{"negative port", "-1", false},
+		{"out of range port", "65536", false},
+		{"reversed range", "443:80", false},
+		{"out of range endpoint", "80,90:65536", false},
 		{
 			name:          "wrong port",
 			ports:         "port",

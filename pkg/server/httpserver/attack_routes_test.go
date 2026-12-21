@@ -14,14 +14,18 @@
 package httpserver
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -355,6 +359,11 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"network", `{"action":"dns","dns-domain-name":"db.test\nother.test","dns-ip":"192.0.2.1"}`},
 		{"network", `{"action":"dns","dns-domain-name":"db.test#comment","dns-ip":"192.0.2.1"}`},
 		{"network", flood + `,"parallel":0}`},
+		{"network", `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"1m"}`},
+		{"network", `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"0","duration":"1s"}`},
+		{"network", `{"action":"down","device":"eth0","duration":"-1"}`},
+		{"network", `{"action":"delay","device":"eth0","latency":"1s","source-port":"-1","ip-protocol":"tcp"}`},
+		{"redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"-1"}`},
 		{"network", `{"action":"down","device":"eth0","duration":"abc"}`},
 		{"network", `{"action":"loss","device":"eth0","percent":"NaN","correlation":"0"}`},
 		{"network", `{"action":"delay","device":"eth0","latency":"-1ms"}`},
@@ -526,4 +535,100 @@ func TestScheduledFloodRoute(t *testing.T) {
 	if err != nil || seconds != "60" || flood.Duration != "1m" {
 		t.Errorf("iperf seconds = %q, scheduled duration = %q, error = %v", seconds, flood.Duration, err)
 	}
+}
+
+func TestRedisCacheLimitPercentHTTP400(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	configSetSeen := make(chan struct{}, 1)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				r := bufio.NewReader(c)
+				for {
+					args, err := readRESPCommand(r)
+					if err != nil || len(args) == 0 {
+						return
+					}
+					switch strings.ToUpper(args[0]) {
+					case "HELLO":
+						_, _ = io.WriteString(c, "-ERR unknown command\r\n")
+					case "CLIENT":
+						_, _ = io.WriteString(c, "+OK\r\n")
+					case "PING":
+						_, _ = io.WriteString(c, "+PONG\r\n")
+					case "CONFIG":
+						if len(args) > 1 && strings.EqualFold(args[1], "SET") {
+							select {
+							case configSetSeen <- struct{}{}:
+							default:
+							}
+							_, _ = io.WriteString(c, "+OK\r\n")
+						} else {
+							_, _ = io.WriteString(c, "*2\r\n$9\r\nmaxmemory\r\n$1\r\n0\r\n")
+						}
+					default:
+						_, _ = io.WriteString(c, "-ERR unexpected command\r\n")
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	router, _ := newAttackRouter(t)
+	body := fmt.Sprintf(`{"action":"cacheLimit","addr":%q,"percent":"50%%"}`, ln.Addr().String())
+	response := requestAttack(t, router, http.MethodPost, "/api/attack/redis", body, http.StatusBadRequest)
+	if !strings.Contains(response.Body.String(), "at least one byte") {
+		t.Fatal(response.Body.String())
+	}
+	select {
+	case <-configSetSeen:
+		t.Fatal("CONFIG SET was unexpectedly sent for an invalid percentage limit")
+	default:
+	}
+}
+
+func readRESPCommand(r *bufio.Reader) ([]string, error) {
+	header, err := r.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	header = strings.TrimSuffix(strings.TrimSuffix(header, "\n"), "\r")
+	if !strings.HasPrefix(header, "*") {
+		return nil, fmt.Errorf("unexpected RESP header %q", header)
+	}
+	count, err := strconv.Atoi(header[1:])
+	if err != nil || count < 0 {
+		return nil, fmt.Errorf("invalid RESP array length %q", header)
+	}
+	args := make([]string, count)
+	for i := range count {
+		lenLine, err := r.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		lenLine = strings.TrimSuffix(strings.TrimSuffix(lenLine, "\n"), "\r")
+		if !strings.HasPrefix(lenLine, "$") {
+			return nil, fmt.Errorf("unexpected RESP bulk header %q", lenLine)
+		}
+		size, err := strconv.Atoi(lenLine[1:])
+		if err != nil || size < 0 {
+			return nil, fmt.Errorf("invalid RESP bulk length %q", lenLine)
+		}
+		buf := make([]byte, size+2)
+		if _, err := io.ReadFull(r, buf); err != nil {
+			return nil, err
+		}
+		args[i] = string(buf[:size])
+	}
+	return args, nil
 }

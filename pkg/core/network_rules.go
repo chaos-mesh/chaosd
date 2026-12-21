@@ -360,15 +360,11 @@ func (in *BandwidthSpec) ToTbf() (*pb.Tbf, error) {
 }
 
 func convertUnitToBytes(nu string) (uint64, error) {
-	// normalize input
-	s := strings.ToLower(strings.TrimSpace(nu))
+	s := strings.ToLower(nu)
 
 	for i, u := range []string{"tbps", "gbps", "mbps", "kbps", "bps"} {
-		if before, ok := strings.CutSuffix(s, u); ok {
-			s := strings.TrimSpace(before)
-
-			n, err := strconv.ParseUint(s, 10, 64)
-
+		if before, ok := strings.CutSuffix(s, u); ok && len(nu)-len(before) == len(u) {
+			n, err := strconv.ParseUint(before, 10, 64)
 			if err != nil {
 				return 0, err
 			}

@@ -233,7 +233,7 @@ func NewNetworkBandwidthCommand(dep fx.Option, options *core.NetworkCommand) *co
 		},
 	}
 
-	cmd.Flags().StringVarP(&options.Rate, "rate", "r", "", "Bandwidth limit in bytes per second with a bps, kbps, mbps, gbps, or tbps suffix (required)")
+	cmd.Flags().StringVarP(&options.Rate, "rate", "r", "", "Bandwidth limit in bytes per second with a bps, kbps, mbps, gbps or tbps suffix, e.g. 10mbps (required)")
 	cmd.Flags().Uint32VarP(&options.Limit, "limit", "l", 0, "Maximum queued data in bytes (required, greater than 0)")
 	cmd.Flags().Uint32VarP(&options.Buffer, "buffer", "b", 0, "Maximum burst size in bytes (required, greater than 0)")
 	cmd.Flags().Uint64VarP(&peakrate, "peakrate", "", 0, "Optional peak transmission rate in bits per second; use with --minburst")
@@ -286,11 +286,11 @@ func NewNetworkFloodCommand(dep fx.Option, options *core.NetworkCommand) *cobra.
 		},
 	}
 
-	cmd.Flags().StringVarP(&options.Rate, "rate", "r", "", "UDP traffic rate using iperf syntax, e.g. 10M for 10 Mbit/s (required)")
+	cmd.Flags().StringVarP(&options.Rate, "rate", "r", "", "Positive iperf rate, e.g. 1m or 1000pps (required)")
 	cmd.Flags().StringVarP(&options.IPAddress, "ip", "i", "", "Destination iperf server IP address (required)")
 	cmd.Flags().StringVarP(&options.Port, "port", "p", "", "Destination iperf server port (required)")
 	cmd.Flags().Int32VarP(&options.Parallel, "parallel", "", 1, "Number of parallel iperf client streams")
-	cmd.Flags().StringVarP(&options.Duration, "duration", "", "99999999", "Duration such as 500ms or 1m30s, or seconds (0 runs indefinitely)")
+	cmd.Flags().StringVar(&options.Duration, "duration", "", "Traffic duration of at least 10ms, e.g. 30s or 30 (required)")
 
 	return cmd
 }
@@ -308,6 +308,6 @@ func NewNICDownCommand(dep fx.Option, options *core.NetworkCommand) *cobra.Comma
 	}
 
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
-	cmd.Flags().StringVar(&options.Duration, "duration", "", "Duration such as 500ms or 1m30s, or seconds (required, -1 leaves it down)")
+	cmd.Flags().StringVar(&options.Duration, "duration", "", "Positive duration until automatic recovery, e.g. 30s or 30 (required)")
 	return cmd
 }
