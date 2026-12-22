@@ -69,6 +69,8 @@ func (s *StressCommand) Validate() error {
 		if s.Workers <= 0 {
 			return errors.New("memory workers must be positive")
 		}
+		s.Size = strings.TrimSpace(s.Size)
+		s.Time = strings.TrimSpace(s.Time)
 		if strings.IndexFunc(s.Size, unicode.IsSpace) >= 0 {
 			return errors.New("memory size must not contain whitespace, e.g. use 100MiB")
 		}

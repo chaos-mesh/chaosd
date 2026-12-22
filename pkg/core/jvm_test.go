@@ -19,6 +19,25 @@ import (
 	"github.com/onsi/gomega"
 )
 
+func TestJVMValidateWithoutDefaults(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	cmd := NewJVMCommand()
+	cmd.Pid, cmd.Action = 1, JVMReturnAction
+	cmd.Class, cmd.Method, cmd.Name = " C ", " m ", " my-rule "
+
+	g.Expect(cmd.Validate()).To(gomega.Succeed())
+	g.Expect(cmd.Class).To(gomega.Equal("C"))
+	g.Expect(cmd.Method).To(gomega.Equal("m"))
+	g.Expect(cmd.Name).To(gomega.Equal("my-rule"))
+
+	cmd.Class = " "
+	g.Expect(cmd.Validate()).To(gomega.MatchError("class not provided"))
+	cmd.Class, cmd.Method = "C", " "
+	g.Expect(cmd.Validate()).To(gomega.MatchError("method not provided"))
+	cmd.Method, cmd.Name = "m", " "
+	g.Expect(cmd.Validate()).To(gomega.MatchError("name must not be blank"))
+}
+
 func TestJVMCommand(t *testing.T) {
 	g := gomega.NewGomegaWithT(t)
 

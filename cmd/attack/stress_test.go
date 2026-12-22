@@ -64,7 +64,7 @@ func TestStressMemSizeArguments(t *testing.T) {
 		{[]string{"--size", "100MiB", "--options", "--time 5s"}, false},
 		{[]string{"--size", "100MiB", "-o", "--size=25%"}, false},
 		{[]string{"--size", "100 MiB"}, false},
-		{[]string{"--size", " 100MiB"}, false},
+		{[]string{"--size", " 100MiB "}, true},
 		{[]string{"--size", "100", "MiB"}, false},
 	} {
 		options := core.NewStressCommand()

@@ -90,19 +90,16 @@ func (n *NetworkCommand) Validate() error {
 	if err := n.CommonAttackConfig.Validate(); err != nil {
 		return err
 	}
+	n.Device = strings.TrimSpace(n.Device)
+	n.Port = strings.TrimSpace(n.Port)
+	if n.NeedApplyTC() || n.Action == NetworkPartitionAction {
+		return n.validateNetworkRules()
+	}
 	switch n.Action {
-	case NetworkDelayAction:
-		return n.validNetworkDelay()
-	case NetworkLossAction, NetworkCorruptAction, NetworkDuplicateAction:
-		return n.validNetworkCommon()
 	case NetworkDNSAction:
 		return n.validNetworkDNS()
-	case NetworkPartitionAction:
-		return n.validNetworkPartition()
 	case NetworkPortOccupiedAction:
 		return validateNetworkPort(n.Port)
-	case NetworkBandwidthAction:
-		return n.validNetworkBandwidth()
 	case NetworkNICDownAction:
 		return n.validNetworkNICDown()
 	case NetworkFloodAction:
@@ -113,10 +110,8 @@ func (n *NetworkCommand) Validate() error {
 }
 
 func (n *NetworkCommand) validNetworkDelay() error {
-	if len(n.Latency) == 0 {
-		return errors.New("delay is required")
-	}
-
+	n.Latency = strings.TrimSpace(n.Latency)
+	n.Jitter = strings.TrimSpace(n.Jitter)
 	if latency, err := time.ParseDuration(n.Latency); err != nil || latency < 0 {
 		return errors.New("latency must be a non-negative duration")
 	}
@@ -124,33 +119,51 @@ func (n *NetworkCommand) validNetworkDelay() error {
 	if jitter, err := time.ParseDuration(n.Jitter); err != nil || jitter < 0 {
 		return errors.New("jitter must be a non-negative duration")
 	}
+	return nil
+}
 
-	if n.Correlation == "" || !utils.CheckPercent(n.Correlation) {
-		return errors.Errorf("correlation %q not valid", n.Correlation)
-	}
-
-	if len(n.Device) == 0 {
+func (n *NetworkCommand) validateNetworkRules() error {
+	if n.Device == "" {
 		return errors.New("device is required")
 	}
-
+	if err := trimOptional("network target", &n.IPAddress, &n.Hostname); err != nil {
+		return err
+	}
 	if !utils.CheckIPs(n.IPAddress) {
 		return errors.Errorf("ip addressed %s not valid", n.IPAddress)
 	}
-
-	if len(n.AcceptTCPFlags) > 0 && n.IPProtocol != "tcp" {
-		return errors.Errorf("protocol should be 'tcp' when set accept-tcp-flags")
+	if n.Action == NetworkBandwidthAction {
+		return n.validNetworkBandwidth()
 	}
 
-	return checkProtocolAndPorts(n.IPProtocol, n.SourcePort, n.EgressPort)
+	protocol := strings.TrimSpace(n.IPProtocol)
+	if n.IPProtocol != "" && (protocol == "" || !utils.CheckIPProtocols(protocol)) {
+		return errors.Errorf("ip-protocol %q must be tcp, udp, icmp or all", n.IPProtocol)
+	}
+	n.IPProtocol = protocol
+	if n.AcceptTCPFlags != "" && n.NeedAdditionalChains() {
+		if n.IPProtocol != "tcp" {
+			return errors.New("protocol should be 'tcp' when set accept-tcp-flags")
+		}
+		if err := trimOptional("accept-tcp-flags", &n.AcceptTCPFlags); err != nil {
+			return err
+		}
+	}
+	if n.Action == NetworkPartitionAction {
+		n.Direction = strings.TrimSpace(n.Direction)
+		if n.Direction != "to" && n.Direction != "from" && n.Direction != "both" {
+			return errors.Errorf("direction should be one of to, from or both, but got %s", n.Direction)
+		}
+		return nil
+	}
+	return n.validateNetem()
 }
 
 func (n *NetworkCommand) validNetworkBandwidth() error {
-	if strings.TrimSpace(n.Device) == "" {
-		return errors.New("device is required")
-	}
 	if n.BandwidthSpec == nil || n.Limit == 0 || n.Buffer == 0 {
 		return errors.New("bandwidth requires a positive limit and buffer")
 	}
+	n.Rate = strings.TrimSpace(n.Rate)
 	if rate, err := convertUnitToBytes(n.Rate); err != nil || rate == 0 {
 		return errors.New("bandwidth rate must be positive with a bps, kbps, mbps, gbps or tbps suffix and no spaces, e.g. 10mbps")
 	}
@@ -160,66 +173,45 @@ func (n *NetworkCommand) validNetworkBandwidth() error {
 	if n.Peakrate != nil && (*n.Peakrate == 0 || *n.Minburst == 0) {
 		return errors.New("peakrate and minburst must be positive")
 	}
-	if !utils.CheckIPs(n.IPAddress) {
-		return errors.Errorf("ip addressed %s not valid", n.IPAddress)
-	}
-
 	return nil
 }
 
-func (n *NetworkCommand) validNetworkCommon() error {
-	if len(n.Percent) == 0 {
-		return errors.New("percent is required")
+func (n *NetworkCommand) validateNetem() error {
+	if err := trimOptional("network filter", &n.SourcePort, &n.EgressPort); err != nil {
+		return err
+	}
+	if !utils.CheckPorts(n.SourcePort) {
+		return errors.Errorf("source ports %s not valid", n.SourcePort)
+	}
+	if !utils.CheckPorts(n.EgressPort) {
+		return errors.Errorf("egress ports %s not valid", n.EgressPort)
+	}
+	if (n.SourcePort != "" || n.EgressPort != "") && n.IPProtocol != "tcp" && n.IPProtocol != "udp" {
+		return errors.New("ip protocol is required")
 	}
 
-	if !utils.CheckPercent(n.Percent) {
-		return errors.Errorf("percent %s not valid", n.Percent)
-	}
-
+	n.Correlation = strings.TrimSpace(n.Correlation)
 	if n.Correlation == "" || !utils.CheckPercent(n.Correlation) {
 		return errors.Errorf("correlation %q not valid", n.Correlation)
 	}
-
-	if len(n.Device) == 0 {
-		return errors.New("device is required")
+	if n.Action == NetworkDelayAction {
+		return n.validNetworkDelay()
 	}
 
-	if !utils.CheckIPs(n.IPAddress) {
-		return errors.Errorf("ip addressed %s not valid", n.IPAddress)
+	n.Percent = strings.TrimSpace(n.Percent)
+	if n.Percent == "" || !utils.CheckPercent(n.Percent) {
+		return errors.New("percent must be between 0 and 100")
 	}
-
-	return checkProtocolAndPorts(n.IPProtocol, n.SourcePort, n.EgressPort)
-}
-
-func (n *NetworkCommand) validNetworkPartition() error {
-	if len(n.Device) == 0 {
-		return errors.New("device is required")
-	}
-
-	if !utils.CheckIPs(n.IPAddress) {
-		return errors.Errorf("ip addressed %s not valid", n.IPAddress)
-	}
-
-	if n.Direction != "to" && n.Direction != "from" && n.Direction != "both" {
-		return errors.Errorf("direction should be one of to, from or both, but got %s", n.Direction)
-	}
-
-	if len(n.AcceptTCPFlags) > 0 && n.IPProtocol != "tcp" {
-		return errors.Errorf("protocol should be 'tcp' when set accept-tcp-flags")
-	}
-
-	if !utils.CheckIPProtocols(n.IPProtocol) {
-		return errors.Errorf("ip protocols %s not valid", n.IPProtocol)
-	}
-
 	return nil
 }
 
 func (n *NetworkCommand) validNetworkDNS() error {
+	if err := trimOptional("DNS parameter", &n.DNSServer, &n.DNSIp, &n.DNSDomainName); err != nil {
+		return err
+	}
 	if !n.NeedApplyDNSServer() && !n.NeedApplyEtcHosts() {
 		return errors.New("specify dns-server or both dns-domain-name and dns-ip")
 	}
-
 	if n.NeedApplyDNSServer() && net.ParseIP(n.DNSServer) == nil {
 		return errors.New("dns-server must be a single IP address")
 	}
@@ -279,6 +271,7 @@ func (n *NetworkCommand) NICDownDuration() (string, error) {
 }
 
 func (n *NetworkCommand) validNetworkFlood() error {
+	n.IPAddress = strings.TrimSpace(n.IPAddress)
 	if net.ParseIP(n.IPAddress) == nil {
 		return errors.New("flood requires a single IP address")
 	}
@@ -288,17 +281,18 @@ func (n *NetworkCommand) validNetworkFlood() error {
 	if n.Parallel <= 0 {
 		return errors.New("parallel must be positive")
 	}
-	if n.BandwidthSpec == nil || strings.TrimSpace(n.Rate) == "" {
+	if n.BandwidthSpec == nil {
 		return errors.New("rate is required")
 	}
-	// Validate just the mean rate. Leave units and any deviation to iperf.
-	mean, _, _ := strings.Cut(n.Rate, ",")
-	number := strings.TrimRightFunc(mean, func(r rune) bool {
+	n.Rate = strings.TrimSpace(n.Rate)
+	mean, deviation, _ := strings.Cut(n.Rate, ",")
+	// Leave units and the deviation value to iperf.
+	number := strings.TrimRightFunc(strings.TrimSpace(mean), func(r rune) bool {
 		return ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z')
 	})
 	rate, err := strconv.ParseFloat(number, 64)
-	if err != nil || !(rate > 0) || math.IsInf(rate, 0) || strings.Contains(number, "_") {
-		return errors.New("rate must be positive, e.g. 1m or 1000pps")
+	if err != nil || rate <= 0 || strings.ContainsFunc(strings.TrimSpace(deviation), unicode.IsSpace) {
+		return errors.New("rate must be positive with no spaces before units, e.g. 1m or 10M, 1M")
 	}
 	_, err = n.IperfDuration()
 	return err
@@ -330,30 +324,6 @@ func (n *NetworkCommand) CompleteDefaults() {
 	default:
 		n.Correlation = ""
 	}
-}
-
-func checkProtocolAndPorts(p string, sports string, dports string) error {
-	if !utils.CheckPorts(sports) {
-		return errors.Errorf("source ports %s not valid", sports)
-	}
-
-	if !utils.CheckPorts(dports) {
-		return errors.Errorf("egress ports %s not valid", dports)
-	}
-
-	if !utils.CheckIPProtocols(p) {
-		return errors.Errorf("ip protocols %s not valid", p)
-	}
-
-	if len(sports) > 0 || len(dports) > 0 {
-		if p == "tcp" || p == "udp" {
-			return nil
-		}
-
-		return errors.New("ip protocol is required")
-	}
-
-	return nil
 }
 
 func (n NetworkCommand) RecoverData() string {

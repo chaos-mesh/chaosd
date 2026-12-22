@@ -230,7 +230,7 @@ func (s *HttpServer) createProcessAttack(c *gin.Context) {
 }
 
 // @Summary Create network attack.
-// @Description For down and flood, set a positive duration such as 30s. Flood requires at least 10ms and a positive iperf rate. Immediate runs also accept seconds. For bandwidth, use a rate without spaces such as 10mbps.
+// @Description For down and flood, set a positive duration such as 30s. Flood requires at least 10ms and a positive iperf rate. Immediate runs also accept seconds. Keep numbers and units together in bandwidth and flood rates, e.g. 10mbps or 10M, 1M.
 // @Tags attack
 // @Produce json
 // @Param request body core.NetworkCommand true "Request body"

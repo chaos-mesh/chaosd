@@ -227,16 +227,20 @@ func TestNetworkRates(t *testing.T) {
 		{"1mbps", true, true},
 		{"2KBps", true, true},
 		{"10 Mbps", false, false},
-		{" 10M", false, false},
-		{"10M ", false, false},
+		{" 10Mbps ", true, true},
 		{"10\u212abps", false, false},
 		{"0bps", false, false},
 		{"-1", false, false},
 		{"-1M", false, false},
 		{"0M,1M", false, false},
-		{"0_1M", false, false},
+		{"NaN", false, false},
+		{"+Inf", false, false},
+		{"1e999M", false, false},
 		{"1000pps", true, false},
 		{"10M,1M", true, false},
+		{" 10M , 1M ", true, false},
+		{"10M, 1 M", false, false},
+		{"10M, 1\u2003M", false, false},
 		{"16777215tbps", true, true},
 		{"16777217tbps", true, false},
 		{"18014398509481985kbps", true, false},
@@ -248,6 +252,7 @@ func TestNetworkRates(t *testing.T) {
 			t.Errorf("flood rate %q: %v", tc.rate, err)
 		}
 		cmd.Action, cmd.Device, cmd.Limit, cmd.Buffer = NetworkBandwidthAction, "eth0", 1, 1
+		cmd.Rate = tc.rate
 		if err := cmd.Validate(); (err == nil) != tc.bandwidth {
 			t.Errorf("bandwidth rate %q: %v", tc.rate, err)
 		}

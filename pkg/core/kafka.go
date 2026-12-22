@@ -82,10 +82,12 @@ func (c *KafkaCommand) Validate() error {
 	if err := c.CommonAttackConfig.Validate(); err != nil {
 		return err
 	}
-	if strings.TrimSpace(c.Topic) == "" {
+	c.Topic = strings.TrimSpace(c.Topic)
+	c.Host = strings.TrimSpace(c.Host)
+	if c.Topic == "" {
 		return errors.New("topic is required")
 	}
-	if strings.TrimSpace(c.Host) == "" || c.Port == 0 {
+	if c.Host == "" || c.Port == 0 {
 		return errors.New("broker host and port are required")
 	}
 	if err := c.validateAuthMechanism(); err != nil {
@@ -121,6 +123,9 @@ func (c *KafkaCommand) Validate() error {
 }
 
 func (c *KafkaCommand) validateAuthMechanism() error {
+	if err := trimOptional("authMechanism", &c.AuthMechanism); err != nil {
+		return err
+	}
 	if c.Username != "" && c.AuthMechanism == "" {
 		return errors.New("auth mechanism is required")
 	}
