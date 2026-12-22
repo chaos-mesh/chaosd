@@ -15,6 +15,7 @@ package core
 
 import (
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,6 +85,8 @@ func (config *CommonAttackConfig) CompleteDefaults() {}
 
 // Validate does a basic validation of common parameters
 func (config *CommonAttackConfig) Validate() error {
+	config.Schedule = strings.TrimSpace(config.Schedule)
+	config.Duration = strings.TrimSpace(config.Duration)
 	if config.Schedule != "" {
 		return config.validatePositiveDuration()
 	}
@@ -108,6 +111,13 @@ func ValidateExperimentUID(uid string) error {
 
 func (config *CommonAttackConfig) GetUID() string {
 	return config.UID
+}
+
+// parseQuantity splits a decimal integer and an optional ASCII unit.
+func parseQuantity(value string) (uint64, string, error) {
+	digits := strings.TrimRight(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	n, err := strconv.ParseUint(digits, 10, 64)
+	return n, strings.ToLower(value[len(digits):]), err
 }
 
 func validateConfigFile(path, field string, access int) error {

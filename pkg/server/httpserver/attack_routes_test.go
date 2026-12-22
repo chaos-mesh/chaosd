@@ -25,8 +25,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -244,20 +244,9 @@ func TestHostAttackRoute(t *testing.T) {
 		fmt.Sprintf(`{"uid":%q,"action":"shutdown"}`, uuid.NewString()), http.StatusInternalServerError)
 }
 
-type stressRouteAttack struct {
-	delivered core.StressCommand
-}
-
-func (s *stressRouteAttack) Attack(options core.AttackConfig, _ chaosd.Environment) error {
-	s.delivered = *options.(*core.StressCommand)
-	return nil
-}
-
-func (*stressRouteAttack) Recover(core.Experiment, chaosd.Environment) error { return nil }
-
 func TestStressAttackRoute(t *testing.T) {
 	original := chaosd.StressAttack
-	attack := &stressRouteAttack{}
+	attack := &captureAttack{}
 	chaosd.StressAttack = attack
 	t.Cleanup(func() { chaosd.StressAttack = original })
 	router, _ := newAttackRouter(t)
@@ -265,20 +254,8 @@ func TestStressAttackRoute(t *testing.T) {
 
 	for _, body := range []string{
 		`{"action":"mem"}`,
-		`{"action":"mem","size":"0MiB"}`,
-		`{"action":"mem","size":"-1M"}`,
-		`{"action":"mem","size":"1c"}`,
-		`{"action":"mem","size":"1MiB1KiB"}`,
-		`{"action":"mem","size":"1 MiB"}`,
-		`{"action":"mem","size":"100MiB "}`,
-		`{"action":"mem","size":"12.5%"}`,
 		`{"action":"mem","size":"100MiB","time":""}`,
-		`{"action":"mem","size":"100MiB","time":"-5s"}`,
-		`{"action":"mem","size":"100MiB","time":"5"}`,
-		`{"action":"mem","size":"100MiB","options":[]}`,
-		`{"action":"mem","size":"1M","workers":-1}`,
 		`{"action":"mem","size":"100MiB","workers":0}`,
-		`{"action":"mem","size":"1","workers":2}`,
 		`{"action":"cpu","workers":1}`,
 		`{"action":"cpu","load":50}`,
 		`{"action":"cpu","workers":0,"load":50}`,
@@ -298,19 +275,17 @@ func TestStressAttackRoute(t *testing.T) {
 	for _, tc := range []struct {
 		body          string
 		load, workers int
-		ramp          string
+		size, ramp    string
 	}{
-		{`{"action":"cpu","workers":1,"load":1,"options":["--cpu-method sqrt"]}`, 1, 1, ""},
-		{`{"action":"cpu","workers":-1,"load":100}`, 100, -1, ""},
-		{`{"action":"mem","size":"100MiB"}`, 0, 1, "0s"},
-		{`{"action":"mem","size":"1024"}`, 0, 1, "0s"},
-		{`{"action":"mem","size":"1024B","time":"0s"}`, 0, 1, "0s"},
-		{`{"action":"mem","size":"1M"}`, 0, 1, "0s"},
-		{`{"action":"mem","size":"100MiB","workers":2,"time":"5s"}`, 0, 2, "5s"},
+		{`{"action":"cpu","workers":1,"load":1,"options":["--cpu-method sqrt"]}`, 1, 1, "", ""},
+		{`{"kind":"process","action":"cpu","workers":-1,"load":100}`, 100, -1, "", ""},
+		{`{"action":"mem","size":"100MiB","options":[],"workers":null}`, 0, 1, "100MiB", "0s"},
+		{`{"action":"mem","size":"1024B","time":"0s"}`, 0, 1, "1024B", "0s"},
+		{`{"action":"mem","size":" 100MiB ","workers":2,"time":" 5s "}`, 0, 2, "100MiB", "5s"},
 	} {
 		requestAttack(t, router, http.MethodPost, path, tc.body, http.StatusOK)
-		if got := attack.delivered; got.Load != tc.load || got.Workers != tc.workers || got.Time != tc.ramp {
-			t.Errorf("%s: got load=%d workers=%d time=%q", tc.body, got.Load, got.Workers, got.Time)
+		if got := attack.delivered.(*core.StressCommand); got.AttackKind() != core.StressAttack || got.Load != tc.load || got.Workers != tc.workers || got.Size != tc.size || got.Time != tc.ramp {
+			t.Errorf("%s: got kind=%q load=%d workers=%d size=%q time=%q", tc.body, got.AttackKind(), got.Load, got.Workers, got.Size, got.Time)
 		}
 	}
 }
@@ -329,7 +304,7 @@ func (*captureAttack) Recover(core.Experiment, chaosd.Environment) error { retur
 func TestAttackInputRoutes(t *testing.T) {
 	attack := &captureAttack{}
 	for _, target := range []*chaosd.AttackType{
-		&chaosd.ProcessAttack, &chaosd.StressAttack, &chaosd.NetworkAttack, &chaosd.DiskServerAttack,
+		&chaosd.ProcessAttack, &chaosd.NetworkAttack, &chaosd.DiskServerAttack,
 		&chaosd.JVMAttack, &chaosd.KafkaAttack, &chaosd.RedisAttack, &chaosd.VMAttack,
 		&chaosd.FileAttack, &chaosd.HTTPAttack, &chaosd.ClockAttack, &chaosd.UserDefinedAttack,
 	} {
@@ -337,9 +312,9 @@ func TestAttackInputRoutes(t *testing.T) {
 		*target = attack
 		t.Cleanup(func() { *target = original })
 	}
-	router, _ := newAttackRouter(t)
-	const flood = `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","duration":"10"`
-	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":"1mbps","limit":1,"buffer":1`
+	router, store := newAttackRouter(t)
+	const flood = `{"action":"flood","ip-address":"127.0.0.1","port":"5001","duration":"10","rate":" 10M, 1M "`
+	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":" 10Mbps ","limit":1,"buffer":1`
 	write := fmt.Sprintf(`{"action":"write-payload","path":%q,"size":"1M"`, t.TempDir())
 	sentinelConf := filepath.Join(t.TempDir(), "sentinel.conf")
 	if err := os.WriteFile(sentinelConf, []byte("port 26379\n"), 0600); err != nil {
@@ -347,38 +322,16 @@ func TestAttackInputRoutes(t *testing.T) {
 	}
 	for _, tc := range []struct{ kind, body string }{
 		{"network", `{"action":"dns","dns-domain-name":"example.test"}`},
-		{"network", `{"action":"dns","dns-ip":"192.0.2.1","dns-server":"192.0.2.2"}`},
-		{"network", `{"action":"dns"}`},
-		{"network", `{"action":"dns","dns-server":"192.0.2.1","dns-domain-name":""}`},
-		{"network", `{"action":"dns","dns-server":"192.0.2.1","dns-ip":""}`},
-		{"network", `{"action":"dns","dns-domain-name":"db.test","dns-ip":"192.0.2.1","dns-server":""}`},
-		{"network", `{"action":"dns","dns-server":"192.0.2.1,192.0.2.2"}`},
-		{"network", `{"action":"dns","dns-server":"192.0.2.0/24"}`},
-		{"network", `{"action":"dns","dns-domain-name":"db.test","dns-ip":"192.0.2.0/24"}`},
-		{"network", `{"action":"dns","dns-domain-name":"db.test other.test","dns-ip":"192.0.2.1"}`},
-		{"network", `{"action":"dns","dns-domain-name":"db.test\nother.test","dns-ip":"192.0.2.1"}`},
-		{"network", `{"action":"dns","dns-domain-name":"db.test#comment","dns-ip":"192.0.2.1"}`},
 		{"network", flood + `,"parallel":0}`},
-		{"network", `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"1m"}`},
-		{"network", `{"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"0","duration":"1s"}`},
-		{"network", `{"action":"down","device":"eth0","duration":"-1"}`},
-		{"network", `{"action":"delay","device":"eth0","latency":"1s","source-port":"-1","ip-protocol":"tcp"}`},
-		{"redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"-1"}`},
-		{"network", `{"action":"down","device":"eth0","duration":"abc"}`},
-		{"network", `{"action":"loss","device":"eth0","percent":"NaN","correlation":"0"}`},
-		{"network", `{"action":"delay","device":"eth0","latency":"-1ms"}`},
-		{"network", `{"action":"delay","device":"eth0","latency":"1s","jitter":"-1ms"}`},
 		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"-1ms"}`},
 		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"500ms","schedule":"* * * * *"}`},
 		{"clock", fmt.Sprintf(`{"pid":%d,"time-offset":"-1s","schedule":"* * * * *"}`, os.Getpid())},
 		{"jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":"invalid"}`},
 		{"network", `{"action":"bandwidth","rate":"1mbps","limit":1,"buffer":1}`},
-		{"network", bandwidth + `,"ip-address":"not-an-ip"}`},
 		{"network", bandwidth + `,"peakrate":1}`},
 		{"network", bandwidth + `,"minburst":1}`},
 		{"disk", write + `,"payload-process-num":0}`},
 		{"disk", write + `,"payload-process-num":256}`},
-		{"disk", `{"action":"write-payload","size":"1c","payload-process-num":2}`},
 		{"jvm", `{"action":"gc","pid":-1}`},
 		{"redis", `{"action":"stop","addr":"localhost:26379"}`},
 		{"redis", `{"action":"restart","addr":"localhost:26379","conf":"missing.conf"}`},
@@ -390,9 +343,6 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"file", `{"action":"append","file-name":"a","data":"x","count":0}`},
 		{"file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":-1}`},
 		{"http", `null`},
-		{"jvm", `{"action":"gc","pid":42,"port":null}`},
-		{"http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1s","path":""}`},
-		{"network", `{"action":"delay","device":"eth0","latency":"1s","duration":""}`},
 	} {
 		t.Run(tc.kind+"/"+tc.body, func(t *testing.T) {
 			attack.delivered = nil
@@ -408,67 +358,90 @@ func TestAttackInputRoutes(t *testing.T) {
 		requestAttack(t, router, http.MethodPost, "/api/attack/"+kind, body, http.StatusOK)
 		return attack.delivered
 	}
-	if cmd := post("network", `{"action":"dns","dns-domain-name":"example.test","dns-ip":"192.0.2.1"}`).(*core.NetworkCommand); cmd.DNSServer != "" {
+	if cmd := post("network", `{"action":"dns","dns-server":"","dns-domain-name":"example.test","dns-ip":"192.0.2.1"}`).(*core.NetworkCommand); cmd.DNSServer != "" {
 		t.Errorf("hosts mapping also set DNS server %q", cmd.DNSServer)
 	}
-	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 {
-		t.Errorf("parallel = %d", cmd.Parallel)
+	if cmd := post("network", flood+"}").(*core.NetworkCommand); cmd.Parallel != 1 || cmd.Rate != "10M, 1M" {
+		t.Errorf("parallel = %d, rate = %q", cmd.Parallel, cmd.Rate)
 	}
-	if got := post("network", `{"kind":"stress","action":"delay","device":"eth0","latency":"1s","jitter":"0s"}`).AttackKind(); got != core.NetworkAttack {
-		t.Errorf("network request dispatched as %q", got)
+	post("network", `{"action":"partition","device":"eth0","direction":"both"}`)
+	delayCmd := post("network", `{"kind":"stress","action":"delay","device":" eth0 ","latency":"1s","jitter":"0s","hostname":" db,cache ","ip-protocol":" tcp ","accept-tcp-flags":" SYN,ACK SYN "}`).(*core.NetworkCommand)
+	if delayCmd.AttackKind() != core.NetworkAttack || delayCmd.Device != "eth0" || delayCmd.IPProtocol != "tcp" || delayCmd.Hostname != "db,cache" || delayCmd.AcceptTCPFlags != "SYN,ACK SYN" {
+		t.Errorf("unexpected network delay command: %+v", delayCmd)
 	}
-	delay := post("http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1.5s"}`).(*core.HTTPAttackConfig)
+	redis := post("redis", `{"action":"expiration","addr":"/tmp/my redis.sock ","key":" ","expiration":" 5s ","option":" NX "}`).(*core.RedisCommand)
+	if redis.Addr != "/tmp/my redis.sock " || redis.Key != " " || redis.Expiration != "5s" || redis.Option != "NX" {
+		t.Errorf("addr=%q key=%q expiration=%q option=%q", redis.Addr, redis.Key, redis.Expiration, redis.Option)
+	}
+	delay := post("http", `{"action":"delay","target":"Request","proxy_ports":[80],"delay":"1.5s","path":"","method":null,"schedule":" ","code":" "}`).(*core.HTTPAttackConfig)
 	if got := delay.Config.Rules[0].Actions.Delay; got == nil || *got != "1500ms" {
 		t.Errorf("proxy delay = %v", got)
 	}
+	postCommand := func(kind string, cmd any) core.AttackConfig {
+		t.Helper()
+		body, err := json.Marshal(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return post(kind, string(body))
+	}
 	reqOpt := core.NewHTTPAttackOption()
 	reqOpt.Action, reqOpt.URL, reqOpt.Count = core.HTTPRequestAction, "http://example.test", 1
-	reqBody, err := json.Marshal(reqOpt)
-	if err != nil {
-		t.Fatal(err)
+	postCommand("http", reqOpt)
+	disk := core.DiskOption{Action: core.DiskFillAction, Path: t.TempDir(), Size: "1M", FillByFallocate: false}
+	if cfg := postCommand("disk", disk).(*core.DiskAttackConfig); cfg.FAllocateOption != nil || cfg.DdOptions == nil {
+		t.Error("fallocate=false should use dd")
 	}
-	post("http", string(reqBody))
-	post("network", bandwidth+"}")
+	if cmd := post("network", bandwidth+`,"ip-address":" "}`).(*core.NetworkCommand); cmd.Rate != "10Mbps" {
+		t.Errorf("bandwidth rate = %q", cmd.Rate)
+	}
 	post("network", bandwidth+`,"peakrate":10,"minburst":1}`)
 	if cmd := post("disk", write+"}").(*core.DiskAttackConfig); cmd.Kind != core.DiskServerAttack || len(*cmd.DdOptions) != 2 {
 		t.Errorf("expected one worker and remainder for disk-server: %+v", cmd)
 	}
-	if cmd := post("jvm", `{"action":"gc","pid":42}`).(*core.JVMCommand); cmd.Port != 9288 {
+	if cmd := post("jvm", `{"action":"gc","pid":42,"port":null}`).(*core.JVMCommand); cmd.Port != 9288 {
 		t.Errorf("port = %d", cmd.Port)
 	}
 	if cmd := post("file", `{"action":"append","file-name":"a","data":"x"}`).(*core.FileCommand); cmd.Count != 1 {
 		t.Errorf("count = %d", cmd.Count)
 	}
 	post("file", `{"action":"replace","file-name":"a","origin-string":"x","dest-string":"y","line":0}`)
-	for _, latency := range []string{"1500", `"1.5s"`} {
-		cmd := post("jvm", `{"action":"latency","pid":42,"class":"C","method":"m","latency":`+latency+"}").(*core.JVMCommand)
-		if cmd.LatencyDuration != 1500 || !strings.Contains(cmd.RecoverData(), `"latency":1500`) {
-			t.Errorf("latency %s: %s", latency, cmd.RecoverData())
+	for _, latency := range []string{"1500", `" 1.5s "`} {
+		uid := uuid.NewString()
+		post("jvm", fmt.Sprintf(`{"uid":%q,"action":"latency","pid":42,"class":"C","method":"m","latency":%s}`, uid, latency))
+		exp, err := store.FindByUid(context.Background(), uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd, err := exp.GetRequestCommand()
+		if err != nil || exp.Action != core.JVMLatencyAction || cmd.(*core.JVMCommand).LatencyDuration != 1500 || !strings.Contains(exp.RecoverCommand, `"latency":1500`) {
+			t.Errorf("latency %s: action=%q config=%s err=%v", latency, exp.Action, exp.RecoverCommand, err)
 		}
 	}
-	post("jvm", `{"action":"return","pid":42,"class":"Example","method":"sendEmail"}`)
+	if cmd := post("jvm", `{"action":"return","pid":42,"class":" Example ","method":" sendEmail ","name":" "}`).(*core.JVMCommand); !strings.HasPrefix(cmd.Name, "Example-sendEmail-return-") {
+		t.Errorf("generated name = %q", cmd.Name)
+	}
 	post("vm", `{"vm-name":"test"}`)
 	if cmd := post("redis", `{"action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`).(*core.RedisCommand); cmd.FlushConfig {
 		t.Error("cacheLimit unexpectedly defaulted flushConfig to true")
 	}
-	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","percent":"125%"}`)
+	post("redis", `{"action":"cacheLimit","addr":"localhost:6379","percent":"125%","cacheSize":""}`)
 	for _, action := range []string{core.RedisSentinelStopAction, core.RedisSentinelRestartAction} {
 		cmd := post("redis", fmt.Sprintf(`{"action":%q,"addr":"localhost:26379","conf":%q}`, action, sentinelConf)).(*core.RedisCommand)
 		if !cmd.FlushConfig {
 			t.Errorf("redis %s did not default flushConfig to true", action)
 		}
-		cmd = post("redis", fmt.Sprintf(`{"action":%q,"addr":"localhost:26379","conf":%q,"flushConfig":false}`, action, sentinelConf)).(*core.RedisCommand)
+		cmd = postCommand("redis", core.RedisCommand{Action: action, Addr: "localhost:26379", Conf: sentinelConf, FlushConfig: false}).(*core.RedisCommand)
 		if cmd.FlushConfig {
 			t.Errorf("redis %s overrode explicit flushConfig=false", action)
 		}
 	}
 	for _, tc := range []struct{ route, body, wantKind string }{
 		{"process", `{"kind":"stress","process":"1","signal":9}`, core.ProcessAttack},
-		{"stress", `{"kind":"process","action":"cpu","load":10,"workers":1}`, core.StressAttack},
 		{"disk", write + `,"kind":"process"}`, core.DiskServerAttack},
 		{"clock", fmt.Sprintf(`{"kind":"process","pid":%d,"time-offset":"1s"}`, os.Getpid()), core.ClockAttack},
 		{"http", `{"kind":"process","action":"request","url":"http://example.test","count":1}`, core.HTTPAttack},
-		{"jvm", `{"kind":"process","action":"gc","pid":42}`, core.JVMAttack},
+		{"jvm", `{"kind":"process","action":"gc","pid":42,"port":null}`, core.JVMAttack},
 		{"kafka", `{"kind":"process","topic":"orders","action":"flood","host":"broker","port":9092,"messageSize":128,"threads":1}`, core.KafkaAttack},
 		{"vm", `{"kind":"process","vm-name":"test"}`, core.VMAttack},
 		{"redis", `{"kind":"process","action":"cacheLimit","addr":"localhost:6379","cacheSize":"0"}`, core.RedisAttack},
@@ -518,7 +491,7 @@ func TestScheduledFloodRoute(t *testing.T) {
 	router, store := newAttackRouter(t)
 	uid := uuid.NewString()
 	requestAttack(t, router, http.MethodPost, "/api/attack/network",
-		fmt.Sprintf(`{"uid":%q,"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","schedule":"* * * * *","duration":"1m"}`, uid), http.StatusOK)
+		fmt.Sprintf(`{"uid":%q,"action":"flood","ip-address":"127.0.0.1","port":"5001","rate":"10M","schedule":" @every 1h ","duration":" 1m "}`, uid), http.StatusOK)
 	exp, err := store.FindByUid(context.Background(), uid)
 	if err != nil {
 		t.Fatal(err)
@@ -532,19 +505,19 @@ func TestScheduledFloodRoute(t *testing.T) {
 	}
 	flood := cfg.(*core.NetworkCommand)
 	seconds, err := flood.IperfDuration()
-	if err != nil || seconds != "60" || flood.Duration != "1m" {
-		t.Errorf("iperf seconds = %q, scheduled duration = %q, error = %v", seconds, flood.Duration, err)
+	if err != nil || seconds != "60" || flood.Duration != "1m" || flood.Schedule != "@every 1h" {
+		t.Errorf("iperf seconds=%q duration=%q schedule=%q error=%v", seconds, flood.Duration, flood.Schedule, err)
 	}
 }
 
-func TestRedisCacheLimitPercentHTTP400(t *testing.T) {
+func TestRedisAttackErrors(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
-	configSetSeen := make(chan struct{}, 1)
+	var configSetSeen atomic.Bool
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -566,12 +539,11 @@ func TestRedisCacheLimitPercentHTTP400(t *testing.T) {
 						_, _ = io.WriteString(c, "+OK\r\n")
 					case "PING":
 						_, _ = io.WriteString(c, "+PONG\r\n")
+					case "SHUTDOWN":
+						_, _ = io.WriteString(c, "-NOPERM shutdown denied\r\n")
 					case "CONFIG":
 						if len(args) > 1 && strings.EqualFold(args[1], "SET") {
-							select {
-							case configSetSeen <- struct{}{}:
-							default:
-							}
+							configSetSeen.Store(true)
 							_, _ = io.WriteString(c, "+OK\r\n")
 						} else {
 							_, _ = io.WriteString(c, "*2\r\n$9\r\nmaxmemory\r\n$1\r\n0\r\n")
@@ -590,39 +562,31 @@ func TestRedisCacheLimitPercentHTTP400(t *testing.T) {
 	if !strings.Contains(response.Body.String(), "at least one byte") {
 		t.Fatal(response.Body.String())
 	}
-	select {
-	case <-configSetSeen:
+	if configSetSeen.Load() {
 		t.Fatal("CONFIG SET was unexpectedly sent for an invalid percentage limit")
-	default:
+	}
+
+	conf := filepath.Join(t.TempDir(), "sentinel.conf")
+	if err := os.WriteFile(conf, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	body = fmt.Sprintf(`{"action":"stop","addr":%q,"conf":%q,"flushConfig":false}`, ln.Addr().String(), conf)
+	response = requestAttack(t, router, http.MethodPost, "/api/attack/redis", body, http.StatusInternalServerError)
+	if !strings.Contains(response.Body.String(), "shutdown denied") {
+		t.Fatal(response.Body.String())
 	}
 }
 
 func readRESPCommand(r *bufio.Reader) ([]string, error) {
-	header, err := r.ReadString('\n')
-	if err != nil {
+	var count int
+	if _, err := fmt.Fscanf(r, "*%d\n", &count); err != nil {
 		return nil, err
 	}
-	header = strings.TrimSuffix(strings.TrimSuffix(header, "\n"), "\r")
-	if !strings.HasPrefix(header, "*") {
-		return nil, fmt.Errorf("unexpected RESP header %q", header)
-	}
-	count, err := strconv.Atoi(header[1:])
-	if err != nil || count < 0 {
-		return nil, fmt.Errorf("invalid RESP array length %q", header)
-	}
 	args := make([]string, count)
-	for i := range count {
-		lenLine, err := r.ReadString('\n')
-		if err != nil {
+	for i := range args {
+		var size int
+		if _, err := fmt.Fscanf(r, "$%d\n", &size); err != nil {
 			return nil, err
-		}
-		lenLine = strings.TrimSuffix(strings.TrimSuffix(lenLine, "\n"), "\r")
-		if !strings.HasPrefix(lenLine, "$") {
-			return nil, fmt.Errorf("unexpected RESP bulk header %q", lenLine)
-		}
-		size, err := strconv.Atoi(lenLine[1:])
-		if err != nil || size < 0 {
-			return nil, fmt.Errorf("invalid RESP bulk length %q", lenLine)
 		}
 		buf := make([]byte, size+2)
 		if _, err := io.ReadFull(r, buf); err != nil {

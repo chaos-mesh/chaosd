@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pingcap/errors"
@@ -181,8 +182,9 @@ type BytemanTemplateSpec struct {
 
 // SetLatency retains the integer millisecond syntax used by the CLI.
 func (j *JVMCommand) SetLatency(value string) error {
-	if ms, err := strconv.ParseInt(value, 0, strconv.IntSize); err == nil {
-		j.LatencyDuration = int(ms)
+	value = strings.TrimSpace(value)
+	if ms, err := strconv.Atoi(value); err == nil {
+		j.LatencyDuration = ms
 		return nil
 	}
 	d, err := time.ParseDuration(value)
@@ -222,6 +224,9 @@ func (j *JVMCommand) Validate() error {
 	if err := j.CommonAttackConfig.Validate(); err != nil {
 		return err
 	}
+	j.Class = strings.TrimSpace(j.Class)
+	j.Method = strings.TrimSpace(j.Method)
+	j.Name = strings.TrimSpace(j.Name)
 	if j.Pid <= 0 {
 		return errors.New("pid must be positive")
 	}
@@ -234,9 +239,11 @@ func (j *JVMCommand) Validate() error {
 		if j.CPUCount < 0 {
 			return errors.New("cpu-count cannot be negative")
 		}
-		if j.MemoryType != "" && j.MemoryType != "heap" && j.MemoryType != "stack" {
+		memoryType := strings.TrimSpace(j.MemoryType)
+		if j.MemoryType != "" && memoryType != "heap" && memoryType != "stack" {
 			return errors.New("mem-type must be heap or stack")
 		}
+		j.MemoryType = memoryType
 		if j.CPUCount == 0 && len(j.MemoryType) == 0 {
 			return errors.New("must set one of cpu-count and mem-type when action is 'stress'")
 		}
@@ -269,6 +276,7 @@ func (j *JVMCommand) Validate() error {
 			return errors.New("rule data not provide")
 		}
 	case JVMMySQLAction:
+		j.MySQLConnectorVersion = strings.TrimSpace(j.MySQLConnectorVersion)
 		if j.MySQLConnectorVersion != "5" && j.MySQLConnectorVersion != "8" {
 			return errors.New("MySQL connector version must be 5 or 8")
 		}
@@ -278,6 +286,7 @@ func (j *JVMCommand) Validate() error {
 		if len(j.ThrowException) == 0 && j.LatencyDuration == 0 {
 			return errors.New("must set one of exception or latency")
 		}
+		j.SQLType = strings.TrimSpace(j.SQLType)
 	case "":
 		return errors.New("action not provided")
 	default:
@@ -292,6 +301,8 @@ func (j *JVMCommand) RecoverData() string {
 
 	return string(data)
 }
+
+func (j JVMCommand) String() string { return j.Action }
 
 func (j *JVMCommand) CompleteDefaults() {
 	if len(j.Name) == 0 {

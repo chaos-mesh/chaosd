@@ -129,73 +129,38 @@ func bindAttack(c *gin.Context, attack interface {
 	GetUID() string
 	AttackKind() string
 	SetKind(string)
-}) bool {
+}) (func(string) bool, bool) {
 	kind := attack.AttackKind()
 	var fields map[string]json.RawMessage
 	if err := c.ShouldBindBodyWithJSON(&fields); err != nil {
 		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
-		return false
+		return nil, false
 	}
 	if fields == nil {
 		handleError(c, core.ErrAttackConfigValidation.New("expected a JSON object"))
-		return false
-	}
-	for name, raw := range fields {
-		if string(raw) == "null" {
-			handleError(c, core.ErrAttackConfigValidation.New("%s must not be null", name))
-			return false
-		}
-		if string(raw) != `""` {
-			continue
-		}
-		switch strings.ToLower(name) {
-		case "schedule", "duration", "path", "size", "percent", "cachesize", "name", "method", "code", "file-name", "dir-name", "dns-server", "dns-domain-name", "dns-ip":
-			handleError(c, core.ErrAttackConfigValidation.New("%s must not be empty", name))
-			return false
-		}
+		return nil, false
 	}
 	if err := c.ShouldBindBodyWithJSON(attack); err != nil {
 		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
-		return false
+		return nil, false
 	}
 	attack.SetKind(kind)
-	// Match the case-insensitive field lookup of encoding/json.
-	supplied := func(field string) bool {
-		for key := range fields {
-			if strings.EqualFold(key, field) {
-				return true
-			}
+	// Match encoding/json's case-insensitive keys. Optional nulls use defaults.
+	present := make(map[string]bool)
+	for key, raw := range fields {
+		name := strings.ToLower(key)
+		if name == "uid" || string(raw) != "null" {
+			present[name] = true
 		}
-		return false
 	}
+	supplied := func(name string) bool { return present[strings.ToLower(name)] }
 	if supplied("uid") {
 		if err := core.ValidateExperimentUID(attack.GetUID()); err != nil {
 			handleError(c, err)
-			return false
+			return nil, false
 		}
 	}
-	// These defaults depend on the subcommand and must never reach sibling
-	// actions that share the same request type.
-	switch a := attack.(type) {
-	case *core.StressCommand:
-		if a.Action == core.StressMemAction {
-			if !supplied("workers") {
-				a.Workers = core.DefaultMemoryWorkers
-			}
-			if !supplied("time") {
-				a.Time = core.DefaultMemoryTime
-			}
-		}
-	case *core.FileCommand:
-		if a.Action == core.FileAppendAction && !supplied("count") {
-			a.Count = core.DefaultAppendCount
-		}
-	case *core.RedisCommand:
-		if (a.Action == core.RedisSentinelRestartAction || a.Action == core.RedisSentinelStopAction) && !supplied("flushConfig") {
-			a.FlushConfig = true
-		}
-	}
-	return true
+	return supplied, true
 }
 
 // @Summary Create process attack.
@@ -209,7 +174,7 @@ func bindAttack(c *gin.Context, attack interface {
 // @Router /api/attack/process [post]
 func (s *HttpServer) createProcessAttack(c *gin.Context) {
 	attack := core.NewProcessCommand()
-	if !bindAttack(c, attack) {
+	if _, ok := bindAttack(c, attack); !ok {
 		return
 	}
 
@@ -230,7 +195,7 @@ func (s *HttpServer) createProcessAttack(c *gin.Context) {
 }
 
 // @Summary Create network attack.
-// @Description For down and flood, set a positive duration such as 30s. Flood requires at least 10ms and a positive iperf rate. Immediate runs also accept seconds. For bandwidth, use a rate without spaces such as 10mbps.
+// @Description For down and flood, set a positive duration such as 30s. Flood requires at least 10ms and a positive iperf rate. Immediate runs also accept seconds. Keep numbers and units together in bandwidth and flood rates, e.g. 10mbps or 10M, 1M.
 // @Tags attack
 // @Produce json
 // @Param request body core.NetworkCommand true "Request body"
@@ -240,7 +205,7 @@ func (s *HttpServer) createProcessAttack(c *gin.Context) {
 // @Router /api/attack/network [post]
 func (s *HttpServer) createNetworkAttack(c *gin.Context) {
 	attack := core.NewNetworkCommand()
-	if !bindAttack(c, attack) {
+	if _, ok := bindAttack(c, attack); !ok {
 		return
 	}
 
@@ -277,8 +242,17 @@ func (s *HttpServer) createNetworkAttack(c *gin.Context) {
 // @Router /api/attack/stress [post]
 func (s *HttpServer) createStressAttack(c *gin.Context) {
 	attack := core.NewStressCommand()
-	if !bindAttack(c, attack) {
+	supplied, ok := bindAttack(c, attack)
+	if !ok {
 		return
+	}
+	if attack.Action == core.StressMemAction {
+		if !supplied("workers") {
+			attack.Workers = core.DefaultMemoryWorkers
+		}
+		if !supplied("time") {
+			attack.Time = core.DefaultMemoryTime
+		}
 	}
 
 	if err := attack.Validate(); err != nil {
@@ -307,7 +281,7 @@ func (s *HttpServer) createStressAttack(c *gin.Context) {
 // @Router /api/attack/disk [post]
 func (s *HttpServer) createDiskAttack(c *gin.Context) {
 	options := core.NewDiskOptionForServer()
-	if !bindAttack(c, options) {
+	if _, ok := bindAttack(c, options); !ok {
 		return
 	}
 
@@ -339,8 +313,12 @@ func (s *HttpServer) createDiskAttack(c *gin.Context) {
 // @Router /api/attack/file [post]
 func (s *HttpServer) createFileAttack(c *gin.Context) {
 	attack := core.NewFileCommand()
-	if !bindAttack(c, attack) {
+	supplied, ok := bindAttack(c, attack)
+	if !ok {
 		return
+	}
+	if attack.Action == core.FileAppendAction && !supplied("count") {
+		attack.Count = core.DefaultAppendCount
 	}
 
 	if err := attack.Validate(); err != nil {
@@ -369,7 +347,7 @@ func (s *HttpServer) createFileAttack(c *gin.Context) {
 // @Router /api/attack/host [post]
 func (s *HttpServer) createHostAttack(c *gin.Context) {
 	attack := core.NewHostCommand()
-	if !bindAttack(c, attack) {
+	if _, ok := bindAttack(c, attack); !ok {
 		return
 	}
 
@@ -400,7 +378,7 @@ func (s *HttpServer) createHostAttack(c *gin.Context) {
 // @Router /api/attack/clock [post]
 func (s *HttpServer) createClockAttack(c *gin.Context) {
 	options := core.NewClockOption()
-	if !bindAttack(c, options) {
+	if _, ok := bindAttack(c, options); !ok {
 		return
 	}
 
@@ -430,7 +408,7 @@ func (s *HttpServer) createClockAttack(c *gin.Context) {
 // @Router /api/attack/http [post]
 func (s *HttpServer) createHTTPAttack(c *gin.Context) {
 	attack := core.NewHTTPAttackOption()
-	if !bindAttack(c, attack) {
+	if _, ok := bindAttack(c, attack); !ok {
 		return
 	}
 
@@ -461,16 +439,16 @@ func (s *HttpServer) createHTTPAttack(c *gin.Context) {
 // @Router /api/attack/jvm [post]
 func (s *HttpServer) createJVMAttack(c *gin.Context) {
 	options := core.NewJVMCommand()
-	if !bindAttack(c, options) {
+	if _, ok := bindAttack(c, options); !ok {
 		return
 	}
 
-	options.CompleteDefaults()
 	if err := options.Validate(); err != nil {
 		err = core.ErrAttackConfigValidation.Wrap(err, "attack config validation failed")
 		handleError(c, err)
 		return
 	}
+	options.CompleteDefaults()
 
 	uid, err := s.chaos.ExecuteAttack(chaosd.JVMAttack, options, core.ServerMode)
 	if err != nil {
@@ -492,7 +470,7 @@ func (s *HttpServer) createJVMAttack(c *gin.Context) {
 // @Router /api/attack/kafka [post]
 func (s *HttpServer) createKafkaAttack(c *gin.Context) {
 	options := core.NewKafkaCommand()
-	if !bindAttack(c, options) {
+	if _, ok := bindAttack(c, options); !ok {
 		return
 	}
 
@@ -523,7 +501,7 @@ func (s *HttpServer) createKafkaAttack(c *gin.Context) {
 // @Router /api/attack/vm [post]
 func (s *HttpServer) createVMAttack(c *gin.Context) {
 	options := core.NewVMOption()
-	if !bindAttack(c, options) {
+	if _, ok := bindAttack(c, options); !ok {
 		return
 	}
 
@@ -554,8 +532,12 @@ func (s *HttpServer) createVMAttack(c *gin.Context) {
 // @Router /api/attack/redis [post]
 func (s *HttpServer) createRedisAttack(c *gin.Context) {
 	attack := core.NewRedisCommand()
-	if !bindAttack(c, attack) {
+	supplied, ok := bindAttack(c, attack)
+	if !ok {
 		return
+	}
+	if (attack.Action == core.RedisSentinelRestartAction || attack.Action == core.RedisSentinelStopAction) && !supplied("flushConfig") {
+		attack.FlushConfig = true
 	}
 
 	attack.CompleteDefaults()
@@ -585,7 +567,7 @@ func (s *HttpServer) createRedisAttack(c *gin.Context) {
 // @Router /api/attack/user_defined [post]
 func (s *HttpServer) createUserDefinedAttack(c *gin.Context) {
 	attack := core.NewUserDefinedOption()
-	if !bindAttack(c, attack) {
+	if _, ok := bindAttack(c, attack); !ok {
 		return
 	}
 

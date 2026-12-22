@@ -45,15 +45,16 @@ type DiskAttackConfig struct {
 }
 
 func (d *DiskAttackConfig) Validate() error {
-	if d.Duration != "" {
-		if d.Action == DiskReadPayloadAction || d.Action == DiskWritePayloadAction {
-			return d.validatePositiveDuration()
-		}
-		if _, err := d.ScheduleDuration(); err != nil {
-			return errors.New("provide a valid duration for the attack")
-		}
+	if err := d.CommonAttackConfig.Validate(); err != nil || d.Duration == "" || d.Schedule != "" {
+		return err
 	}
-	return d.CommonAttackConfig.Validate()
+	if d.Action == DiskReadPayloadAction || d.Action == DiskWritePayloadAction {
+		return d.validatePositiveDuration()
+	}
+	if _, err := d.ScheduleDuration(); err != nil {
+		return errors.New("provide a valid duration for the attack")
+	}
+	return nil
 }
 
 func (d DiskAttackConfig) RecoverData() string {
@@ -90,7 +91,7 @@ type DiskOption struct {
 	Percent           string `json:"percent,omitempty"`
 	PayloadProcessNum uint8  `json:"payload-process-num,omitempty"`
 
-	FillByFallocate bool `json:"fallocate,omitempty"`
+	FillByFallocate bool `json:"fallocate"`
 }
 
 func NewDiskOption() *DiskOption {
@@ -118,7 +119,8 @@ func (opt *DiskOption) PreProcess() (*DiskAttackConfig, error) {
 	if opt.Size != "" && opt.Percent != "" {
 		return nil, errors.New("only one of size and percent can be set")
 	}
-	if opt.PayloadProcessNum == 0 && (opt.Action != DiskFillAction || !opt.FillByFallocate) {
+	useFallocate := opt.Action == DiskFillAction && opt.FillByFallocate
+	if !useFallocate && opt.PayloadProcessNum == 0 {
 		return nil, errors.New("payload process count must be positive")
 	}
 	path, err := initPath(opt)
@@ -131,29 +133,21 @@ func (opt *DiskOption) PreProcess() (*DiskAttackConfig, error) {
 		return nil, err
 	}
 
-	if opt.Action == DiskFillAction && opt.FillByFallocate {
-		return &DiskAttackConfig{
-			CommonAttackConfig: opt.CommonAttackConfig,
-			DdOptions:          nil,
-			FAllocateOption: &FAllocateOption{
-				LengthOpt: "-l",
-				Length:    strconv.FormatUint(byteSize, 10),
-				FileName:  path,
-			},
-			Path: path,
-		}, nil
+	config.Path = path
+	if useFallocate {
+		config.FAllocateOption = &FAllocateOption{
+			LengthOpt: "-l",
+			Length:    strconv.FormatUint(byteSize, 10),
+			FileName:  path,
+		}
+	} else {
+		ddOptions, err := initDdOptions(opt, path, byteSize)
+		if err != nil {
+			return nil, err
+		}
+		config.DdOptions = &ddOptions
 	}
-
-	ddOptions, err := initDdOptions(opt, path, byteSize)
-	if err != nil {
-		return nil, err
-	}
-	return &DiskAttackConfig{
-		CommonAttackConfig: opt.CommonAttackConfig,
-		DdOptions:          &ddOptions,
-		FAllocateOption:    nil,
-		Path:               path,
-	}, nil
+	return &config, nil
 }
 
 func initDdOptions(opt *DiskOption, path string, byteSize uint64) ([]DdOption, error) {
@@ -280,13 +274,13 @@ func initPath(opt *DiskOption) (string, error) {
 
 func initSize(opt *DiskOption) (uint64, error) {
 	if opt.Size != "" {
-		return utils.ParseUnit(opt.Size)
+		return utils.ParseUnit(strings.TrimSpace(opt.Size))
 	}
 	if opt.Percent == "" {
 		return 0, errors.New("disk size or percentage is required")
 	}
 	// Disk percentages historically accept both "50" and "50%".
-	value := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(opt.Percent), "%"))
+	value := strings.TrimSuffix(strings.TrimSpace(opt.Percent), "%")
 	percent, err := strconv.ParseUint(value, 10, 8)
 	if err != nil || percent == 0 || percent > 100 {
 		return 0, errors.New("disk percentage must be an integer between 1 and 100")

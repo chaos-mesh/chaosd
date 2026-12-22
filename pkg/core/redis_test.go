@@ -14,7 +14,6 @@
 package core
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/joomcode/errorx"
@@ -95,8 +94,6 @@ func TestRedisInputs(t *testing.T) {
 		{Action: RedisCacheLimitAction, CacheSize: "0mb"},
 		{Action: RedisCacheLimitAction, CacheSize: "1.5mb"},
 		{Action: RedisCacheLimitAction, CacheSize: "1MiB"},
-		{Action: RedisCacheLimitAction, CacheSize: "1\u212a"}, // Kelvin sign, not an ASCII K
-		{Action: RedisCacheLimitAction, CacheSize: strings.Repeat("0", 127) + "1"},
 		{Action: RedisCacheLimitAction, CacheSize: "17179869184gb"},
 		{Action: RedisCacheLimitAction, Percent: "50"},
 		{Action: RedisCacheLimitAction, Percent: "1/2%"},

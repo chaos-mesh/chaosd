@@ -359,29 +359,10 @@ func (in *BandwidthSpec) ToTbf() (*pb.Tbf, error) {
 	return netem.FromBandwidth((*v1alpha1.BandwidthSpec)(in))
 }
 
-func convertUnitToBytes(nu string) (uint64, error) {
-	s := strings.ToLower(nu)
-
-	for i, u := range []string{"tbps", "gbps", "mbps", "kbps", "bps"} {
-		if before, ok := strings.CutSuffix(s, u); ok && len(nu)-len(before) == len(u) {
-			n, err := strconv.ParseUint(before, 10, 64)
-			if err != nil {
-				return 0, err
-			}
-
-			// convert unit to bytes
-			for j := 4 - i; j > 0; j-- {
-				if n > math.MaxUint64/1024 {
-					return 0, errors.New("bandwidth rate overflows uint64")
-				}
-				n *= 1024
-			}
-
-			return n, nil
-		}
-	}
-
-	return 0, errors.New("invalid unit")
+func validBandwidthRate(rate string) bool {
+	n, suffix, err := parseQuantity(rate)
+	shift, ok := map[string]uint{"bps": 0, "kbps": 10, "mbps": 20, "gbps": 30, "tbps": 40}[suffix]
+	return ok && err == nil && n > 0 && n <= math.MaxUint64>>shift
 }
 
 // NetemSpec defines the interface to convert to a Netem protobuf

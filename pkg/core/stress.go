@@ -63,12 +63,14 @@ func (s *StressCommand) Validate() error {
 			return errors.New("CPU workers must be nonzero")
 		}
 	case StressMemAction:
-		if s.Options != nil {
+		if len(s.Options) > 0 {
 			return errors.New("memory stress no longer accepts options. Use size, workers and time directly")
 		}
 		if s.Workers <= 0 {
 			return errors.New("memory workers must be positive")
 		}
+		s.Size = strings.TrimSpace(s.Size)
+		s.Time = strings.TrimSpace(s.Time)
 		if strings.IndexFunc(s.Size, unicode.IsSpace) >= 0 {
 			return errors.New("memory size must not contain whitespace, e.g. use 100MiB")
 		}

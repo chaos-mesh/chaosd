@@ -87,7 +87,7 @@ sudo chaosd attack process stop --process "$target_pid"
 Chaosd generates a UUID for each new experiment by default.
 To supply your own UUID, use `--uid` in the CLI or the `uid` field in an HTTP creation request.
 
-Omit optional fields to use their defaults. An explicit empty UID or a JSON `null` value is rejected.
+Omit optional fields to use their defaults. A supplied UID cannot be empty or JSON `null`.
 For example, omitting the JVM port selects `9288` and passing `0` fails validation.
 Use `--flag=false` for boolean CLI flags, such as `--fallocate=false`.
 
@@ -140,12 +140,18 @@ For `POST /api/attack/stress`, send the following JSON body.
 ```
 
 The two workers each allocate 50 MiB over five seconds and hold it until recovery.
-Specify a fixed total `size` without spaces. Bare numbers are bytes.
+Specify a fixed total `size`. Bare numbers are bytes.
 Omitting `workers` starts one worker. Omitting `time` or setting it to `0s` allocates immediately.
 For scheduled attacks, `duration` controls how long each run lasts.
 
 When upgrading, replace percentages with a fixed size and remove memory stress `options`.
 For example, change `--options="--time 5s"` to `--time 5s` in the CLI or `"options":["--time 5s"]` to `"time":"5s"` in JSON.
+
+## Spaces in attack parameters
+
+The CLI and HTTP API trim surrounding whitespace from structured parameters such as interfaces and durations.
+Keep numbers and units together in memory sizes and network rates, for example `100MiB`, `10mbps` or `10M, 1M`.
+Paths, commands, credentials and Redis keys keep their original whitespace.
 
 ## Specify durations
 

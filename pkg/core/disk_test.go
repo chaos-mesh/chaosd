@@ -16,6 +16,7 @@ package core
 import (
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,6 +88,7 @@ func TestDiskPreProcessDurationValidation(t *testing.T) {
 				invalid  bool
 			}{
 				{"", false},
+				{" ", false},
 				{"100ms", false},
 				{"0", true},
 				{"-1s", true},
@@ -107,7 +109,7 @@ func TestDiskPreProcessDurationValidation(t *testing.T) {
 						assert.Nil(t, config)
 						assert.Equal(t, dir, opt.Path, "invalid duration must be rejected before preparing a file path")
 					} else if assert.NoError(t, err) && assert.NotNil(t, config) {
-						assert.Equal(t, tc.duration, config.Duration)
+						assert.Equal(t, strings.TrimSpace(tc.duration), config.Duration)
 					}
 					entries, err := os.ReadDir(dir)
 					assert.NoError(t, err)
@@ -127,17 +129,19 @@ func TestDiskSizeInputs(t *testing.T) {
 		_, err := opt.PreProcess()
 		assert.Error(t, err)
 		opt.Size = ""
-		for _, percent := range []string{"0%", "-1%", "101%", "50%%"} {
+		for _, percent := range []string{"0%", "-1%", "101%", "50%%", "50 %"} {
 			opt.Path, opt.Percent = dir, percent
 			_, err := opt.PreProcess()
 			assert.Error(t, err, percent)
 		}
-		for _, percent := range []string{"50", "50%"} {
+		opt.Duration = " 5s "
+		for _, percent := range []string{"50", "50%", " 50 ", " 50% "} {
 			opt.Path, opt.Percent = dir, percent
 			cfg, err := opt.PreProcess()
 			if assert.NoError(t, err, percent) {
 				assert.Equal(t, opt.Kind, cfg.Kind)
 				assert.NotNil(t, cfg.FAllocateOption)
+				assert.Equal(t, "5s", cfg.Duration)
 			}
 		}
 	}

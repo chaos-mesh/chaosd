@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -89,10 +90,11 @@ func NewHTTPAttackOption() *HTTPAttackOption {
 
 func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 	// Requests finish after count GETs and need no recovery timer.
-	if o.Action != HTTPRequestAction || o.Duration != "" {
-		if err := o.Validate(); err != nil {
-			return nil, err
-		}
+	if o.Action == HTTPRequestAction && strings.TrimSpace(o.Duration) == "" {
+		o.Duration = ""
+		o.Schedule = strings.TrimSpace(o.Schedule)
+	} else if err := o.Validate(); err != nil {
+		return nil, err
 	}
 	var c tproxyconfig.Config
 	zapLogger, err := zap.NewDevelopment()
@@ -102,22 +104,20 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 	logger := zapr.NewLogger(zapLogger).WithName("HTTP Attack")
 	switch o.Action {
 	case HTTPAbortAction, HTTPDelayAction:
-		switch o.Target {
-		case string(TargetRequest), string(TargetResponse):
-		default:
+		o.Target = strings.TrimSpace(o.Target)
+		target := tproxyconfig.PodHttpChaosTarget(o.Target)
+		if target != TargetRequest && target != TargetResponse {
 			return nil, errors.New("HTTP Attack Target must be Request or Response")
 		}
-		rule := tproxyconfig.PodHttpChaosBaseRule{
-			Target:   tproxyconfig.PodHttpChaosTarget(o.Target),
-			Selector: tproxyconfig.PodHttpChaosSelector{},
-			Actions:  tproxyconfig.PodHttpChaosActions{},
-		}
+		rule := tproxyconfig.PodHttpChaosBaseRule{Target: target}
 		if o.Path != "" {
 			rule.Selector.Path = &o.Path
 		}
+		o.Method = strings.TrimSpace(o.Method)
 		if o.Method != "" {
 			rule.Selector.Method = &o.Method
 		}
+		o.Code = strings.TrimSpace(o.Code)
 		if o.Code != "" {
 			code, err := strconv.Atoi(o.Code)
 			if err != nil || code < 100 || code > 599 {
@@ -134,9 +134,10 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 		if o.Abort != nil && *o.Abort != abort {
 			return nil, errors.Errorf("abort conflicts with action %s", o.Action)
 		}
-		rule.Actions.Abort = &abort
-		if o.Action == HTTPDelayAction {
-			rule.Actions.Abort = nil
+		if abort {
+			rule.Actions.Abort = &abort
+		} else {
+			o.Delay = strings.TrimSpace(o.Delay)
 			rule.Actions.Delay = &o.Delay
 		}
 		ports := make([]uint32, len(o.ProxyPorts))
@@ -165,6 +166,7 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 			return nil, errors.Errorf("ext: %s, is not support", ext)
 		}
 	case HTTPRequestAction:
+		o.URL = strings.TrimSpace(o.URL)
 		if o.URL == "" {
 			return nil, errors.New("URL is required")
 		}

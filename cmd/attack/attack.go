@@ -37,11 +37,6 @@ func NewAttackCommand() *cobra.Command {
 			return fmt.Errorf("unexpected argument %q (use --flag=false for boolean flags)", args[0])
 		}
 		flags := cmd.Flags()
-		for _, name := range []string{"duration", "path", "size", "percent", "method", "code", "file-name", "dir-name", "dns-server", "dns-domain-name", "dns-ip"} {
-			if f := flags.Lookup(name); f != nil && f.Changed && f.Value.String() == "" {
-				return fmt.Errorf("--%s must not be empty", name)
-			}
-		}
 		if flags.Changed("uid") {
 			return core.ValidateExperimentUID(uid)
 		}

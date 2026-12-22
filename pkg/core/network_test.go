@@ -227,16 +227,19 @@ func TestNetworkRates(t *testing.T) {
 		{"1mbps", true, true},
 		{"2KBps", true, true},
 		{"10 Mbps", false, false},
-		{" 10M", false, false},
-		{"10M ", false, false},
-		{"10\u212abps", false, false},
+		{" 10Mbps ", true, true},
 		{"0bps", false, false},
 		{"-1", false, false},
 		{"-1M", false, false},
 		{"0M,1M", false, false},
-		{"0_1M", false, false},
+		{"NaN", false, false},
+		{"+Inf", false, false},
+		{"1e999M", false, false},
 		{"1000pps", true, false},
 		{"10M,1M", true, false},
+		{" 10M , 1M ", true, false},
+		{"10M, 1 M", false, false},
+		{"10M, 1\u2003M", false, false},
 		{"16777215tbps", true, true},
 		{"16777217tbps", true, false},
 		{"18014398509481985kbps", true, false},
@@ -248,6 +251,7 @@ func TestNetworkRates(t *testing.T) {
 			t.Errorf("flood rate %q: %v", tc.rate, err)
 		}
 		cmd.Action, cmd.Device, cmd.Limit, cmd.Buffer = NetworkBandwidthAction, "eth0", 1, 1
+		cmd.Rate = tc.rate
 		if err := cmd.Validate(); (err == nil) != tc.bandwidth {
 			t.Errorf("bandwidth rate %q: %v", tc.rate, err)
 		}
@@ -260,13 +264,17 @@ func TestNetworkNICDownDeviceValidation(t *testing.T) {
 		invalid bool
 	}{
 		{"eth0", false},
+		{" eth0 ", false},
 		{"eth0:0", false},
 		{"enp0s3.100", false},
 		{"", true},
+		{" ", true},
 		{"-a", true},
+		{" -a", true},
 		{"eth0 down", true},
 		{"eth0/0", true},
-		{"eth0\n", true},
+		{"eth0\neth1", true},
+		{"eth0\x00", true},
 	} {
 		cmd := NetworkCommand{
 			CommonAttackConfig: CommonAttackConfig{
@@ -277,6 +285,55 @@ func TestNetworkNICDownDeviceValidation(t *testing.T) {
 		}
 		if err := cmd.Validate(); (err != nil) != tc.invalid {
 			t.Errorf("device=%q: err=%v, want invalid=%v", tc.device, err, tc.invalid)
+		}
+	}
+}
+
+func TestNetworkPercent(t *testing.T) {
+	for _, action := range []string{NetworkLossAction, NetworkCorruptAction, NetworkDuplicateAction} {
+		cmd := NewNetworkCommand()
+		cmd.Action, cmd.Device, cmd.Correlation = action, "eth0", "0"
+		for _, percent := range []string{"0", "NaN", "101"} {
+			cmd.Percent = percent
+			if cmd.Validate() == nil {
+				t.Errorf("%s accepted percent %q", action, percent)
+			}
+		}
+		cmd.Percent = "100"
+		if err := cmd.Validate(); err != nil {
+			t.Errorf("%s with zero correlation: %v", action, err)
+		}
+	}
+}
+
+func TestNetworkDNSInputs(t *testing.T) {
+	for _, cmd := range []NetworkCommand{
+		{DNSServer: "192.0.2.1,192.0.2.2"},
+		{DNSServer: "192.0.2.0/24"},
+		{DNSDomainName: "db.test", DNSIp: "192.0.2.0/24"},
+		{DNSDomainName: "db.test other.test", DNSIp: "192.0.2.1"},
+		{DNSDomainName: "db.test\nother.test", DNSIp: "192.0.2.1"},
+		{DNSDomainName: "db.test#comment", DNSIp: "192.0.2.1"},
+		{DNSServer: "192.0.2.2", DNSIp: "192.0.2.1"},
+	} {
+		cmd.Action = NetworkDNSAction
+		if cmd.Validate() == nil {
+			t.Errorf("accepted invalid DNS parameters: %+v", cmd)
+		}
+	}
+}
+
+func TestNetworkDelayInputs(t *testing.T) {
+	for _, cmd := range []NetworkCommand{
+		{Latency: " ", Jitter: "0s"},
+		{Latency: "-1ms", Jitter: "0s"},
+		{Latency: "1s", Jitter: "-1ms"},
+		{Latency: "1s", Jitter: "0s", SourcePort: "-1", IPProtocol: "tcp"},
+		{Latency: "1s", Jitter: "0s", IPAddress: "not-an-ip"},
+	} {
+		cmd.Action, cmd.Device, cmd.Correlation = NetworkDelayAction, "eth0", "0"
+		if cmd.Validate() == nil {
+			t.Errorf("accepted invalid delay parameters: %+v", cmd)
 		}
 	}
 }
