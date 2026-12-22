@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -70,6 +71,7 @@ type nicDownHelper struct {
 	pid     int
 	release func()
 	done    chan struct{}
+	stopped atomic.Bool
 }
 
 // nicDownHelpers tracks helpers started by this process so recovery and
@@ -137,14 +139,22 @@ func (s *Server) startNICDown(attack *core.NetworkCommand, duration, uid string,
 
 	helper := &nicDownHelper{pid: cmd.Process.Pid, release: release, done: make(chan struct{})}
 	s.nicDown.put(uid, helper)
+	device := attack.Device
 	go func() {
 		// Reap the helper so a long-running server does not collect zombies.
 		err := cmd.Wait()
 		s.nicDown.remove(uid, helper)
 		close(helper.done)
-		if err != nil {
-			log.Info("network down helper exited", zap.String("uid", uid), zap.Int("pid", helper.pid), zap.Error(err))
+		if err == nil {
+			return
 		}
+		if isNICDownStopped(helper.stopped.Load(), err) {
+			log.Info("network down helper stopped", zap.String("uid", uid), zap.String("device", device),
+				zap.Int("pid", helper.pid), zap.Error(err))
+			return
+		}
+		log.Error("network down helper failed", zap.String("uid", uid), zap.String("device", device),
+			zap.Int("pid", helper.pid), zap.Error(err))
 	}()
 
 	attack.NICDownPid = int32(helper.pid)
@@ -176,6 +186,9 @@ func (s *Server) stopNICDown(uid string, pid int) error {
 	if !isNICDownHelper(pid, uid) {
 		return nil
 	}
+	if helper != nil {
+		helper.stopped.Store(true)
+	}
 	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		return perrors.Annotatef(err, "stop network down helper %d", pid)
 	}
@@ -195,6 +208,26 @@ func (s *Server) stopNICDown(uid string, pid int) error {
 		}
 	}
 	return nil
+}
+
+// isNICDownStopped reports whether a helper exit error corresponds to an
+// intentional recovery stop, either initiated by this process or via SIGTERM
+// from another process such as CLI recovery.
+func isNICDownStopped(stopped bool, err error) bool {
+	if stopped {
+		return true
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	if exitErr.ExitCode() == 143 {
+		return true
+	}
+	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() && status.Signal() == syscall.SIGTERM {
+		return true
+	}
+	return false
 }
 
 // waitNICDownExit polls until pid is no longer a live helper for uid. An

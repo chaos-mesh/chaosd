@@ -310,3 +310,14 @@ func TestParseIfconfigIPv4(t *testing.T) {
 		require.Equal(t, want, parseIfconfigIPv4([]byte(output)))
 	}
 }
+
+func TestIsNICDownStopped(t *testing.T) {
+	exit1 := exec.Command("/bin/sh", "-c", "exit 1").Run()
+	exit143 := exec.Command("/bin/sh", "-c", "exit 143").Run()
+	sigTerm := exec.Command("/bin/sh", "-c", "kill -TERM $$").Run()
+
+	require.True(t, isNICDownStopped(true, exit1))
+	require.True(t, isNICDownStopped(false, exit143))
+	require.True(t, isNICDownStopped(false, sigTerm))
+	require.False(t, isNICDownStopped(false, exit1))
+}
