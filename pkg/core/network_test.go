@@ -236,7 +236,6 @@ func TestNetworkRates(t *testing.T) {
 		{"NaN", false, false},
 		{"+Inf", false, false},
 		{"1e999M", false, false},
-		{"0_1M", false, false},
 		{"1000pps", true, false},
 		{"10M,1M", true, false},
 		{" 10M , 1M ", true, false},

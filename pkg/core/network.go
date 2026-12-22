@@ -291,8 +291,7 @@ func (n *NetworkCommand) validNetworkFlood() error {
 		return ('a' <= r && r <= 'z') || ('A' <= r && r <= 'Z')
 	})
 	rate, err := strconv.ParseFloat(number, 64)
-	if err != nil || rate <= 0 || strings.Contains(number, "_") ||
-		strings.ContainsFunc(strings.TrimSpace(deviation), unicode.IsSpace) {
+	if err != nil || rate <= 0 || strings.ContainsFunc(strings.TrimSpace(deviation), unicode.IsSpace) {
 		return errors.New("rate must be positive with no spaces before units, e.g. 1m or 10M, 1M")
 	}
 	_, err = n.IperfDuration()

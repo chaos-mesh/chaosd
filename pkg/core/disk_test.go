@@ -128,13 +128,13 @@ func TestDiskSizeInputs(t *testing.T) {
 		_, err := opt.PreProcess()
 		assert.Error(t, err)
 		opt.Size = ""
-		for _, percent := range []string{"0%", "-1%", "101%", "50%%"} {
+		for _, percent := range []string{"0%", "-1%", "101%", "50%%", "50 %"} {
 			opt.Path, opt.Percent = dir, percent
 			_, err := opt.PreProcess()
 			assert.Error(t, err, percent)
 		}
 		opt.Duration = " 5s "
-		for _, percent := range []string{"50", "50%"} {
+		for _, percent := range []string{"50", "50%", " 50 ", " 50% "} {
 			opt.Path, opt.Percent = dir, percent
 			cfg, err := opt.PreProcess()
 			if assert.NoError(t, err, percent) {

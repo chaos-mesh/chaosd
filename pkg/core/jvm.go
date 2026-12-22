@@ -224,6 +224,11 @@ func (j *JVMCommand) Validate() error {
 	if err := j.CommonAttackConfig.Validate(); err != nil {
 		return err
 	}
+	j.Class = strings.TrimSpace(j.Class)
+	j.Method = strings.TrimSpace(j.Method)
+	if err := trimOptional("name", &j.Name); err != nil {
+		return err
+	}
 	if j.Pid <= 0 {
 		return errors.New("pid must be positive")
 	}

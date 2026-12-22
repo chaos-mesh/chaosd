@@ -280,7 +280,7 @@ func initSize(opt *DiskOption) (uint64, error) {
 		return 0, errors.New("disk size or percentage is required")
 	}
 	// Disk percentages historically accept both "50" and "50%".
-	value := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(opt.Percent), "%"))
+	value := strings.TrimSuffix(strings.TrimSpace(opt.Percent), "%")
 	percent, err := strconv.ParseUint(value, 10, 8)
 	if err != nil || percent == 0 || percent > 100 {
 		return 0, errors.New("disk percentage must be an integer between 1 and 100")

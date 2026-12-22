@@ -375,6 +375,7 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"disk", write + `,"payload-process-num":256}`},
 		{"disk", `{"action":"write-payload","size":"1c","payload-process-num":2}`},
 		{"jvm", `{"action":"gc","pid":-1}`},
+		{"jvm", `{"action":"return","pid":42,"class":"C","method":"m","name":" "}`},
 		{"redis", `{"action":"stop","addr":"localhost:26379"}`},
 		{"redis", `{"action":"restart","addr":"localhost:26379","conf":"missing.conf"}`},
 		{"vm", `{}`},
