@@ -31,6 +31,10 @@ type Environment struct {
 	//revive:disable-next-line:var-naming Preserve the public attack environment field.
 	AttackUid string
 	Chaos     *Server
+
+	// holdNICDown keeps a network down helper waiting until the HTTP
+	// response is sent (see Server.ReleaseNICDown).
+	holdNICDown bool
 }
 
 type AttackType interface {
@@ -95,6 +99,7 @@ func (s *Server) ExecuteAttack(attackType AttackType, options core.AttackConfig,
 	}()
 
 	env := s.newEnvironment(uid)
+	env.holdNICDown = launchMode == core.ServerMode && len(options.Cron()) == 0
 	if len(options.Cron()) > 0 {
 		if err = s.Cron.ScheduleRuns(exp, options.Cron(), scheduledRunFuncs(attackType, exp, env)); err != nil {
 			err = perr.WithStack(err)

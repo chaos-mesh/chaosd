@@ -258,6 +258,37 @@ func TestNetworkRates(t *testing.T) {
 	}
 }
 
+func TestNetworkNICDownDeviceValidation(t *testing.T) {
+	for _, tc := range []struct {
+		device  string
+		invalid bool
+	}{
+		{"eth0", false},
+		{" eth0 ", false},
+		{"eth0:0", false},
+		{"enp0s3.100", false},
+		{"", true},
+		{" ", true},
+		{"-a", true},
+		{" -a", true},
+		{"eth0 down", true},
+		{"eth0/0", true},
+		{"eth0\neth1", true},
+		{"eth0\x00", true},
+	} {
+		cmd := NetworkCommand{
+			CommonAttackConfig: CommonAttackConfig{
+				Action:          NetworkNICDownAction,
+				SchedulerConfig: SchedulerConfig{Duration: "10s"},
+			},
+			Device: tc.device,
+		}
+		if err := cmd.Validate(); (err != nil) != tc.invalid {
+			t.Errorf("device=%q: err=%v, want invalid=%v", tc.device, err, tc.invalid)
+		}
+	}
+}
+
 func TestNetworkPercent(t *testing.T) {
 	for _, action := range []string{NetworkLossAction, NetworkCorruptAction, NetworkDuplicateAction} {
 		cmd := NewNetworkCommand()

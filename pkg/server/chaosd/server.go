@@ -37,6 +37,8 @@ type Server struct {
 	svr          pb.ChaosDaemonServer
 
 	CmdPools map[string]*utils.CommandPools
+
+	nicDown nicDownHelpers
 }
 
 func NewServer(

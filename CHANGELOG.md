@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Go clients preserve `fallocate: false` and `flushConfig: false` in HTTP requests. Redis Sentinel shutdown failures are now reported. [#322](https://github.com/chaos-mesh/chaosd/pull/322)
 - JVM latency treats integer milliseconds as decimal even with leading zeros. New JVM experiments show their action in search results. [#322](https://github.com/chaos-mesh/chaosd/pull/322)
 - UID searches accept explicit defaults such as `--limit=0` and `--asc=false`. [#322](https://github.com/chaos-mesh/chaosd/pull/322)
+- Run timed network `down` asynchronously so HTTP requests return before the interface goes down and CLI runs do not block; early recovery stops the pending restoration and interface names are validated before running `ifconfig`. [#320](https://github.com/chaos-mesh/chaosd/pull/320)
 
 ## [1.7.0] - 2026-12-20
 

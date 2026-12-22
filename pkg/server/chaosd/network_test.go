@@ -46,10 +46,16 @@ func TestTimedNICDownSurvivesParentExit(t *testing.T) {
 		options := &core.NetworkCommand{Device: "mock0"}
 		options.Action = core.NetworkNICDownAction
 		options.Duration = "500ms"
-		require.NoError(t, NetworkAttack.Attack(options, Environment{Chaos: &Server{}}))
+		require.NoError(t, NetworkAttack.Attack(options, Environment{AttackUid: testNICUID, Chaos: &Server{}}))
+		if os.Getenv("CHAOSD_TEST_NIC_WAIT") == "1" {
+			select {}
+		}
 		return
 	}
 
+	t.Run("parent exits normally", func(t *testing.T) {
+		testTimedNICDown(t, 0)
+	})
 	t.Run("parent killed", func(t *testing.T) {
 		testTimedNICDown(t, syscall.SIGKILL)
 	})
@@ -62,8 +68,11 @@ func testTimedNICDown(t *testing.T, sig syscall.Signal) {
 	dir := t.TempDir()
 	require.NoError(t, os.Symlink("/bin/bash", filepath.Join(dir, "bash")))
 	for name, script := range map[string]string{
-		"awk":      `echo 192.0.2.1`,
-		"ifconfig": `if [ "$#" -gt 1 ]; then echo "$*" >> calls; fi`,
+		"ifconfig": `if [ "$#" -eq 1 ]; then
+	printf '%s: flags=4163<UP,RUNNING>  mtu 1500\n        inet 192.0.2.1  netmask 255.255.255.0\n' "$1"
+	exit 0
+fi
+echo "$*" >> calls`,
 		"sleep": `trap 'exit 130' INT
 echo "sleep $*" >> calls
 while [ -d "$CHAOSD_TEST_NIC_DIR" ] && [ ! -f resume ]; do /bin/sleep 0.02; done`,
@@ -78,7 +87,11 @@ while [ -d "$CHAOSD_TEST_NIC_DIR" ] && [ ! -f resume ]; do /bin/sleep 0.02; done
 	parent := exec.CommandContext(ctx, binary, "-test.run=^TestTimedNICDownSurvivesParentExit$")
 	parent.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	parent.Dir = dir
-	parent.Env = append(os.Environ(), "CHAOSD_TEST_NIC_DIR="+dir)
+	env := append(os.Environ(), "CHAOSD_TEST_NIC_DIR="+dir)
+	if sig != 0 {
+		env = append(env, "CHAOSD_TEST_NIC_WAIT=1")
+	}
+	parent.Env = env
 	require.NoError(t, parent.Start())
 	defer func() {
 		if parent.ProcessState == nil {
@@ -96,7 +109,10 @@ while [ -d "$CHAOSD_TEST_NIC_DIR" ] && [ ! -f resume ]; do /bin/sleep 0.02; done
 	}
 	const waiting = "mock0 down\nsleep 0.5\n"
 	waitForCalls(waiting)
-	if sig == syscall.SIGINT {
+	switch sig {
+	case 0:
+		require.NoError(t, parent.Wait())
+	case syscall.SIGINT:
 		// Ctrl+C targets the whole foreground group. Only signal our isolated helper group.
 		pgid, err := syscall.Getpgid(parent.Process.Pid)
 		require.NoError(t, err)
@@ -104,10 +120,11 @@ while [ -d "$CHAOSD_TEST_NIC_DIR" ] && [ ! -f resume ]; do /bin/sleep 0.02; done
 		require.Equal(t, parent.Process.Pid, pgid)
 		require.NotEqual(t, syscall.Getpgrp(), pgid)
 		require.NoError(t, syscall.Kill(-pgid, sig))
-	} else {
+		require.Error(t, parent.Wait())
+	default:
 		require.NoError(t, parent.Process.Signal(sig))
+		require.Error(t, parent.Wait())
 	}
-	require.Error(t, parent.Wait())
 	require.NoError(t, ctx.Err())
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "resume"), nil, 0600))
 	waitForCalls(waiting + "mock0 192.0.2.1 up\n")

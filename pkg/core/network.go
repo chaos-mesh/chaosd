@@ -67,6 +67,10 @@ type NetworkCommand struct {
 	// used for flood
 	// the pid of iperf
 	IperfPid int32 `json:"iperf-pid,omitempty"`
+
+	// used for down
+	// the pid of the helper that restores the interface after the duration
+	NICDownPid int32 `json:"nic-down-pid,omitempty" swaggerignore:"true"`
 }
 
 var _ AttackConfig = &NetworkCommand{}
@@ -233,6 +237,11 @@ func validateNetworkPort(value string) error {
 func (n *NetworkCommand) validNetworkNICDown() error {
 	if len(n.Device) == 0 {
 		return errors.New("device is required")
+	}
+	if strings.HasPrefix(n.Device, "-") || strings.ContainsFunc(n.Device, func(r rune) bool {
+		return r == '/' || unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		return errors.Errorf("device %q is not a network interface name", n.Device)
 	}
 	_, err := n.NICDownDuration()
 	return err

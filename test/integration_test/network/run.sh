@@ -31,8 +31,13 @@ if [[ ${test_nic} == "" ]]; then
     exit 1
 fi
 
-${bin_path}/chaosd attack network down -d ${test_nic} --duration 5s &
-attack_pid=$!
+if ! ${bin_path}/chaosd attack network down -d ${test_nic} --duration 5s; then
+    echo "network attack command failed"
+    ifconfig ${test_nic} down
+    exit 1
+fi
+
+stat=""
 for (( i=0; i<30; i++ )); do
     stat=$(ifconfig | grep ${test_nic} | sed 's/:0:.*/:0/g')
     if [[ -z ${stat} ]]; then
@@ -43,18 +48,18 @@ done
 
 if [[ -n ${stat} ]]; then
     echo "fail to disable the test nic"
-    wait ${attack_pid}
     ifconfig ${test_nic} down
     exit 1
 fi
 
-if ! wait ${attack_pid}; then
-    echo "network attack command failed"
-    ifconfig ${test_nic} down
-    exit 1
-fi
+for (( i=0; i<50; i++ )); do
+    stat=$(ifconfig | grep ${test_nic} | sed 's/:0:.*/:0/g')
+    if [[ ${stat} == ${test_nic} ]]; then
+        break
+    fi
+    sleep 0.2
+done
 
-stat=$(ifconfig | grep ${test_nic} | sed 's/:0:.*/:0/g')
 if [[ ${stat} != ${test_nic} ]]; then
     echo "fail to enable the test nic"
     exit 1
