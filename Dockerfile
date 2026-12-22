@@ -18,6 +18,7 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 
+ARG BUILD_TAGS
 ARG SWAGGER
 ARG LDFLAGS
 RUN --mount=type=cache,target=/go/pkg/mod \
@@ -29,7 +30,9 @@ FROM scratch AS binary
 
 WORKDIR /bin
 COPY --from=go_build /src/bin/chaosd /bin/chaosd
-COPY --from=go_build /src/bin/tools /bin/tools
+COPY --from=go_build /src/bin/tools/PortOccupyTool /src/bin/tools/stress-ng \
+    /src/bin/tools/memStress /src/bin/tools/tproxy /bin/tools/
+COPY --from=go_build /src/bin/tools/byteman /bin/tools/byteman
 
 FROM debian:bookworm-slim AS runtime
 

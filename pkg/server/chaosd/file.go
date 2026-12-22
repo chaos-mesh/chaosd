@@ -14,150 +14,54 @@
 package chaosd
 
 import (
+	"cmp"
 	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"runtime"
 	"strconv"
-	"strings"
+	"syscall"
 
 	"github.com/pingcap/errors"
-	"github.com/pingcap/log"
-	"go.uber.org/zap"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
-	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 type fileAttack struct{}
 
 var FileAttack AttackType = fileAttack{}
 
-func (fileAttack) Attack(options core.AttackConfig, env Environment) (err error) {
+func (fileAttack) Attack(options core.AttackConfig, env Environment) error {
 	attack := options.(*core.FileCommand)
+	path := cmp.Or(attack.FileName, attack.DirName)
 
+	var err error
 	switch attack.Action {
 	case core.FileCreateAction:
-		if err = env.Chaos.createFile(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
+		if attack.DirName != "" {
+			err = os.Mkdir(attack.DirName, os.ModePerm)
+		} else {
+			var f *os.File
+			if f, err = os.Create(path); err == nil {
+				err = f.Close()
+			}
 		}
 	case core.FileModifyPrivilegeAction:
-		if err = env.Chaos.modifyFilePrivilege(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
-		}
+		err = modifyFilePrivilege(attack)
 	case core.FileDeleteAction:
-		if err = env.Chaos.deleteFile(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
-		}
+		// Keep the file or directory for recovery.
+		err = os.Rename(path, getBackupName(path, env.AttackUid))
 	case core.FileRenameAction:
-		if err = env.Chaos.renameFile(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
-		}
+		err = os.Rename(attack.SourceFile, attack.DestFile)
 	case core.FileAppendAction:
-		if err = env.Chaos.appendFile(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
+		if err = copyFile(path, getBackupName(path, env.AttackUid)); err == nil {
+			err = appendFile(path, attack.Data, attack.Count)
 		}
 	case core.FileReplaceAction:
-		if err = env.Chaos.replaceFile(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
-		}
+		err = replaceFile(path, attack.OriginStr, attack.DestStr, attack.Line)
 	}
-
-	return nil
-}
-
-func (s *Server) createFile(attack *core.FileCommand, _ string) error {
-	var cmdStr string
-	if len(attack.DirName) > 0 {
-		cmdStr = fmt.Sprintf("FileTool create --dir-name %s", attack.DirName)
-	} else {
-		cmdStr = fmt.Sprintf("FileTool create --file-name %s", attack.FileName)
-	}
-
-	_, err := utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-func (s *Server) modifyFilePrivilege(attack *core.FileCommand, _ string) error {
-	// get the privilege of file and save it, used for recover
-	cmdStr := "stat -c %a" + " " + attack.FileName
-	output, err := utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	fileModeStr := strings.ReplaceAll(output, "\n", "")
-	attack.OriginPrivilege, err = strconv.Atoi(string(fileModeStr))
-	if err != nil {
-		log.Error("transform string to int failed", zap.String("string", fileModeStr), zap.Error(err))
-		return errors.WithStack(err)
-	}
-
-	// modify the file privilege
-	cmdStr = fmt.Sprintf("FileTool modify --file-name %s --privilege %d", attack.FileName, attack.Privilege)
-	_, err = utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-// deleteFile will not really delete the file, just rename it
-func (s *Server) deleteFile(attack *core.FileCommand, uid string) error {
-	var source, dest string
-	if len(attack.FileName) > 0 {
-		dest = fmt.Sprintf("%s.%s", attack.FileName, uid)
-		source = attack.FileName
-	} else if len(attack.DirName) > 0 {
-		dest = fmt.Sprintf("%s.%s", attack.DirName, uid)
-		source = attack.DirName
-	}
-
-	return renameFile(source, dest)
-}
-
-func (s *Server) renameFile(attack *core.FileCommand, _ string) error {
-	return renameFile(attack.SourceFile, attack.DestFile)
-}
-
-func renameFile(source, dest string) error {
-	cmdStr := fmt.Sprintf("FileTool rename --old-name %s --new-name %s", source, dest)
-	_, err := utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-func (s *Server) appendFile(attack *core.FileCommand, uid string) error {
-	// first backup the file
-	backupName := getBackupName(attack.FileName, uid)
-	cmdStr := fmt.Sprintf("FileTool copy --file-name %s --copy-file-name %s", attack.FileName, backupName)
-	_, err := utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	cmdStr = fmt.Sprintf("FileTool append --count %d --data %s --file-name %s", attack.Count, attack.Data, attack.FileName)
-	_, err = utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-func (s *Server) replaceFile(attack *core.FileCommand, _ string) error {
-	cmdStr := fmt.Sprintf("FileTool replace --file-name %s --origin-string %s --dest-string %s --line %d", attack.FileName, attack.OriginStr, attack.DestStr, attack.Line)
-	_, err := utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
+	return errors.WithStack(err)
 }
 
 func (fileAttack) Recover(exp core.Experiment, env Environment) error {
@@ -166,113 +70,104 @@ func (fileAttack) Recover(exp core.Experiment, env Environment) error {
 		return err
 	}
 	attack := config.(*core.FileCommand)
+	path := cmp.Or(attack.FileName, attack.DirName)
 
 	switch attack.Action {
 	case core.FileCreateAction:
-		if err = env.Chaos.recoverCreateFile(attack); err != nil {
-			return errors.WithStack(err)
-		}
+		err = os.Remove(path)
 	case core.FileModifyPrivilegeAction:
-		if err = env.Chaos.recoverModifyPrivilege(attack); err != nil {
-			return errors.WithStack(err)
-		}
-	case core.FileDeleteAction:
-		if err = env.Chaos.recoverDeleteFile(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
-		}
+		err = chmodFile(path, attack.OriginPrivilege)
+	case core.FileDeleteAction, core.FileAppendAction:
+		err = os.Rename(getBackupName(path, env.AttackUid), path)
 	case core.FileRenameAction:
-		if err = env.Chaos.recoverRenameFile(attack); err != nil {
-			return errors.WithStack(err)
-		}
-	case core.FileAppendAction:
-		if err = env.Chaos.recoverAppendFile(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
-		}
+		err = os.Rename(attack.DestFile, attack.SourceFile)
 	case core.FileReplaceAction:
-		if err = env.Chaos.recoverReplaceFile(attack, env.AttackUid); err != nil {
-			return errors.WithStack(err)
+		// Reverse substitution also replaces pre-existing matches of DestStr.
+		err = replaceFile(path, attack.DestStr, attack.OriginStr, attack.Line)
+	}
+	return errors.WithStack(err)
+}
+
+func modifyFilePrivilege(attack *core.FileCommand) error {
+	// Match stat -c %a, including special bits and the stored decimal digits.
+	info, err := os.Lstat(attack.FileName)
+	if err != nil {
+		return err
+	}
+	mode := info.Sys().(*syscall.Stat_t).Mode & 07777
+	attack.OriginPrivilege, err = strconv.Atoi(fmt.Sprintf("%o", mode))
+	if err != nil {
+		return err
+	}
+	return chmodFile(attack.FileName, int(attack.Privilege))
+}
+
+func chmodFile(path string, privilege int) error {
+	// Keep chmod's numeric mode semantics, including set-ID bits on directories.
+	output, err := exec.Command("chmod", "--", strconv.Itoa(privilege), path).CombinedOutput()
+	if err != nil {
+		return errors.Annotate(err, string(output))
+	}
+	return nil
+}
+
+func copyFile(path, backup string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+
+	source, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer source.Close()
+
+	dest, err := os.Create(backup)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(dest, source); err != nil {
+		dest.Close()
+		return err
+	}
+	return dest.Close()
+}
+
+func appendFile(path, data string, count int) error {
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	for range count {
+		if _, err := fmt.Fprintln(f, data); err != nil {
+			f.Close()
+			return err
 		}
 	}
-	return nil
+	return f.Close()
 }
 
-func (s *Server) recoverCreateFile(attack *core.FileCommand) error {
-	var fileName string
-	if len(attack.FileName) > 0 {
-		fileName = attack.FileName
-	} else if len(attack.DirName) > 0 {
-		fileName = attack.DirName
+func replaceFile(path, origin, dest string, line int) error {
+	// The CLI accepts sed basic regular expressions and replacement syntax.
+	expr := fmt.Sprintf("s/%s/%s/g", origin, dest)
+	if line != 0 {
+		expr = strconv.Itoa(line) + " " + expr
 	}
-
-	cmdStr := fmt.Sprintf("FileTool delete --file-name %s", fileName)
-	_, err := utils.ExecuteCmd(cmdStr)
+	args := []string{"-i"}
+	if runtime.GOOS == "darwin" {
+		args = append(args, "") // BSD sed requires an explicit backup suffix.
+	}
+	output, err := exec.Command("sed", append(args, "-e", expr, "--", path)...).CombinedOutput()
 	if err != nil {
-		return errors.WithStack(err)
+		return errors.Annotate(err, string(output))
 	}
-
 	return nil
 }
 
-func (s *Server) recoverModifyPrivilege(attack *core.FileCommand) error {
-	cmdStr := fmt.Sprintf("FileTool modify --file-name %s --privilege %d", attack.FileName, attack.OriginPrivilege)
-	_, err := utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-// recoverDeleteFile just rename the backup file/dir
-func (s *Server) recoverDeleteFile(attack *core.FileCommand, uid string) error {
-	var backupName, sourceName string
-	if len(attack.FileName) > 0 {
-		backupName = getBackupName(attack.FileName, uid)
-		sourceName = attack.FileName
-	} else if len(attack.DirName) > 0 {
-		backupName = getBackupName(attack.DirName, uid)
-		sourceName = attack.DirName
-	}
-
-	err := renameFile(backupName, sourceName)
-	if err != nil {
-		log.Error("recover delete file/dir failed", zap.Error(err))
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-func (s *Server) recoverRenameFile(attack *core.FileCommand) error {
-	return renameFile(attack.DestFile, attack.SourceFile)
-}
-
-func (s *Server) recoverAppendFile(attack *core.FileCommand, uid string) error {
-	backupName := getBackupName(attack.FileName, uid)
-	cmdStr := fmt.Sprintf("FileTool rename --old-name %s --new-name %s", backupName, attack.FileName)
-	_, err := utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-func (s *Server) recoverReplaceFile(attack *core.FileCommand, _ string) error {
-	// TODO: this is not a good way to recover
-	// For example:
-	//	 The origin content is "test text", and replace "test" with "text", the result is "text text".
-	//   After recover, the file content is "test test", not equal to the origin content.
-	cmdStr := fmt.Sprintf("FileTool replace --file-name %s --origin-string %s --dest-string %s --line %d", attack.FileName, attack.DestStr, attack.OriginStr, attack.Line)
-	_, err := utils.ExecuteCmd(cmdStr)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-// getBackupName gets the backup file or directory name
-func getBackupName(source string, uid string) string {
-	return fmt.Sprintf("%s.%s", source, uid)
+func getBackupName(source, uid string) string {
+	return source + "." + uid
 }

@@ -19,10 +19,11 @@ GOLANGCI_LINT := $(TOOLS_BIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 IMAGE_TAG := $(if $(IMAGE_TAG),$(IMAGE_TAG),latest)
 IMAGE_NAME ?= chaosd
 
-BUILD_TAGS ?=
+comma := ,
+CHAOSD_TAGS := no_dynamic_plugins nomsgpack $(subst $(comma), ,$(BUILD_TAGS))
 
 ifeq ($(SWAGGER),1)
-	BUILD_TAGS += swagger_server
+	CHAOSD_TAGS += swagger_server
 endif
 
 TARGET_GOOS := $(if $(GOOS),$(GOOS),$(shell go env GOOS))
@@ -38,15 +39,13 @@ build: binary
 binary: chaosd chaos-tools
 
 image-binary:
-	DOCKER_BUILDKIT=1 docker build --target binary --build-arg LDFLAGS="$(LDFLAGS)" --build-arg SWAGGER="$(SWAGGER)" -t chaosd-binary:local ${DOCKER_BUILD_ARGS} .
+	DOCKER_BUILDKIT=1 docker build --target binary --build-arg LDFLAGS="$(LDFLAGS)" --build-arg SWAGGER="$(SWAGGER)" --build-arg BUILD_TAGS="$(BUILD_TAGS)" -t chaosd-binary:local ${DOCKER_BUILD_ARGS} .
 
 chaosd: swagger_spec
-	$(CGOENV) go build -ldflags '$(LDFLAGS)' -tags "${BUILD_TAGS}" -o bin/chaosd ./cmd/main.go
-
+	$(CGOENV) go build -trimpath -ldflags '$(LDFLAGS)' -tags "$(strip $(CHAOSD_TAGS))" -o bin/chaosd ./cmd/main.go
 
 chaos-tools:
-	$(CGOENV) go build -ldflags '-s -w' -o bin/tools/PortOccupyTool ./tools
-	$(CGOENV) go build -ldflags '-s -w' -o bin/tools/FileTool ./tools/file
+	$(GOENV) go build -trimpath -ldflags '-s -w' -o bin/tools/PortOccupyTool ./tools
 	bash hack/install-tools.sh $(TARGET_GOOS) $(TARGET_GOARCH) bin/tools
 
 swagger_spec:
@@ -58,7 +57,7 @@ image-build-base:
 	DOCKER_BUILDKIT=1 docker build --target builder --ulimit nofile=65536:65536 -t chaosd-build-base:local ${DOCKER_BUILD_ARGS} .
 
 image-chaosd:
-	DOCKER_BUILDKIT=1 docker build --target runtime --build-arg LDFLAGS="$(LDFLAGS)" --build-arg SWAGGER="$(SWAGGER)" -t ${DOCKER_REGISTRY_PREFIX}${IMAGE_NAME}:${IMAGE_TAG} ${DOCKER_BUILD_ARGS} .
+	DOCKER_BUILDKIT=1 docker build --target runtime --build-arg LDFLAGS="$(LDFLAGS)" --build-arg SWAGGER="$(SWAGGER)" --build-arg BUILD_TAGS="$(BUILD_TAGS)" -t ${DOCKER_REGISTRY_PREFIX}${IMAGE_NAME}:${IMAGE_TAG} ${DOCKER_BUILD_ARGS} .
 
 check: fmt lint tidy
 

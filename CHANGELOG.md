@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- Reduce release archive and Docker image sizes. Chaosd now handles file operations without the standalone `FileTool`, and `PortOccupyTool` reserves a TCP port without serving HTTP.
+
 ## [1.7.1] - 2026-12-22
 
 ### Changed

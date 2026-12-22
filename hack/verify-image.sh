@@ -19,7 +19,6 @@ image=${1:?expected runtime image}
 docker run --rm -i --network none "$image" sh -eu -s <<'EOF'
 chaosd version
 chaosd --help
-/usr/local/bin/tools/FileTool --help
 /usr/local/bin/tools/PortOccupyTool --help
 test "$(command -v stress-ng)" = /usr/local/bin/tools/stress-ng
 stress-ng --version
@@ -29,7 +28,7 @@ case "$(dpkg --print-architecture)" in
     arm64) expected_machine=183 ;;
     *) echo "Unsupported image architecture" >&2; exit 1 ;;
 esac
-for executable in /usr/local/bin/chaosd /usr/local/bin/tools/FileTool \
+for executable in /usr/local/bin/chaosd \
     /usr/local/bin/tools/PortOccupyTool /usr/local/bin/tools/stress-ng \
     /usr/local/bin/tools/memStress /usr/local/bin/tools/tproxy; do
     test -x "$executable"
@@ -41,8 +40,14 @@ for executable in /usr/local/bin/chaosd /usr/local/bin/tools/FileTool \
     esac
 done
 
-test -s /usr/local/bin/tools/byteman/lib/byteman.jar
+for marker in /usr/local/bin/tools/.*-version; do
+    test ! -e "$marker"
+done
+for jar in byteman byteman-install byteman-submit byteman-helper chaos-agent agent-installer; do
+    test -s "/usr/local/bin/tools/byteman/lib/$jar.jar"
+done
 test -x /usr/local/bin/tools/byteman/bin/bminstall.sh
+test -x /usr/local/bin/tools/byteman/bin/bmsubmit.sh
 test -s /etc/ssl/certs/ca-certificates.crt
 test -f /usr/share/zoneinfo/UTC
 for command in tc ipset iptables ifconfig iperf stress-ng fusermount fallocate; do

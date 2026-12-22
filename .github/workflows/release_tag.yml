@@ -47,6 +47,8 @@ jobs:
           AWS_BUCKET_NAME: ${{ secrets.AWS_BUCKET_NAME }}
         run: |
           package="chaosd-${GITHUB_REF_NAME}-linux-${{ matrix.arch }}"
-          mv bin "$package"
+          mkdir -p "$package/tools"
+          cp bin/chaosd "$package/"
+          cp -R bin/tools/{PortOccupyTool,stress-ng,memStress,tproxy,byteman} "$package/tools/"
           tar czf "$package.tar.gz" "$package"
           aws s3 cp "$package.tar.gz" "$AWS_BUCKET_NAME/$package.tar.gz"

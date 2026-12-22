@@ -26,7 +26,7 @@ Chaosd injects faults on Linux hosts. Its Cobra CLI and Gin HTTP service share t
 
 ## Manage dependencies and caches
 
-- Treat the Chaos Mesh main and API modules, their daemon interfaces, and packaged helpers as a compatibility set. Before changing dependencies or root `go.mod` replacements, check effective versions and the upstream requirement behind each replacement. `tools/file` shares the root module and is covered by `go test ./...`.
+- Treat the Chaos Mesh main and API modules, their daemon interfaces, and packaged helpers as a compatibility set. Before changing dependencies or root `go.mod` replacements, check effective versions and the upstream requirement behind each replacement.
 - Before installing or building, check project cache conventions and `go env GOCACHE GOMODCACHE GOPATH`. Reuse project or default shared caches across tasks, checkouts, and agents. Isolate source, test output, and runtime state. Pass selected cache paths to delegated work and rerun tests with `go test -count=1`.
 - If a cache is unwritable, find a writable shared cache or request permission for the required directory. Use a temporary cache only if shared caches are unavailable or corrupted, or for explicit cold-cache validation. Record the reason, path, and cleanup plan.
 - Reuse BuildKit cache mounts or fixed volumes with IDs suited to the platform and toolchain. Reuse matching `bin/tools` outputs and versioned downloads from the helper cache. `hack/dependency-versions.sh` pins helper versions. `hack/install-tools.sh` maps architectures and installs helpers using `CHAOSD_TOOLS_CACHE` when set.
