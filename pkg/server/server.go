@@ -14,18 +14,8 @@
 package server
 
 import (
-	"os"
-
-	"github.com/go-logr/logr"
-	"github.com/go-logr/zapr"
-	"github.com/prometheus/client_golang/prometheus"
-	"go.uber.org/zap"
-
 	"go.uber.org/fx"
 
-	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon"
-
-	"github.com/chaos-mesh/chaosd/pkg/crclient"
 	"github.com/chaos-mesh/chaosd/pkg/scheduler"
 	"github.com/chaos-mesh/chaosd/pkg/server/chaosd"
 	"github.com/chaos-mesh/chaosd/pkg/server/httpserver"
@@ -33,21 +23,9 @@ import (
 
 var Module = fx.Options(
 	fx.Provide(
-		provideNIl,
+		chaosd.NewHostNetwork,
 		chaosd.NewServer,
 		httpserver.NewServer,
-		crclient.NewNodeCRClient,
-		os.Getpid,
-		chaosdaemon.NewDaemonServerWithCRClient,
 		scheduler.NewScheduler,
 	),
 )
-
-func provideNIl() (prometheus.Registerer, logr.Logger) {
-	zapLogger, err := zap.NewDevelopment()
-	if err != nil {
-		panic(err)
-	}
-	logger := zapr.NewLogger(zapLogger)
-	return nil, logger
-}

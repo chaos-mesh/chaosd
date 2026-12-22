@@ -24,7 +24,7 @@ import (
 	"github.com/pingcap/log"
 	"go.uber.org/zap"
 
-	"github.com/chaos-mesh/chaos-mesh/pkg/time/utils"
+	"github.com/chaos-mesh/chaosd/pkg/utils"
 )
 
 const (

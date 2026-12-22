@@ -26,11 +26,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 
-	"github.com/chaos-mesh/chaos-mesh/pkg/bpm"
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
-	"github.com/go-logr/zapr"
 	perrors "github.com/pingcap/errors"
 	"github.com/pingcap/log"
 	"github.com/shirou/gopsutil/v4/process"
@@ -70,7 +67,7 @@ func ipsetName(attack *core.NetworkCommand, uid string) string {
 		return ""
 	}
 	// Hash the full UID as stored. Reserve three of ipset's 31 bytes for
-	// the daemon's "old" suffix when it swaps a set into place.
+	// the temporary "old" suffix when it swaps a set into place.
 	sum := sha256.Sum256([]byte(uid))
 	return "chaos-" + base64.RawURLEncoding.EncodeToString(sum[:16])
 }
@@ -239,16 +236,12 @@ func newNetworkRules(attack *core.NetworkCommand, uid string, ipset *pb.IPSet, n
 	return change, nil
 }
 
-func hasTCFilter(tc *pb.Tc) bool {
-	return tc.Ipset != "" || tc.Protocol != "" || tc.SourcePort != "" || tc.EgressPort != ""
-}
-
 func validateTCDevices(tcs []*pb.Tc) error {
-	// The daemon reuses TC-TABLES-0 on every device with filters,
+	// SetTcs reuses TC-TABLES-0 on every device with filters,
 	// but iptables chains share a namespace. Reject collisions before flushing.
 	var filtered *pb.Tc
 	for _, tc := range tcs {
-		if !hasTCFilter(tc) {
+		if filterForTC(tc) == (tcFilter{}) {
 			continue
 		}
 		if filtered != nil && filtered.Device != tc.Device {
@@ -319,26 +312,14 @@ func (s *Server) applyFlood(attack *core.NetworkCommand) error {
 	if err != nil {
 		return err
 	}
-	cmd := bpm.DefaultProcessBuilder(
+	cmd := exec.Command(
 		"iperf", "-u", "-c", attack.IPAddress,
 		"-t", seconds,
 		"-p", attack.Port,
 		"-P", strconv.Itoa(int(attack.Parallel)),
 		"-b", attack.Rate,
-	).Build(context.Background())
-
-	// Build will set SysProcAttr.Pdeathsig = syscall.SIGTERM, and so iperf will exit while chaosd exit
-	// so reset it here
-	cmd.SysProcAttr = &syscall.SysProcAttr{}
-
-	zapLogger, err := zap.NewDevelopment()
-	if err != nil {
-		return err
-	}
-	logger := zapr.NewLogger(zapLogger)
-	backgroundProcessManager := bpm.StartBackgroundProcessManager(nil, logger)
-	_, err = backgroundProcessManager.StartProcess(context.Background(), cmd)
-	if err != nil {
+	)
+	if err := startBackground(cmd); err != nil {
 		return err
 	}
 
@@ -411,18 +392,8 @@ func (s *Server) applyPortOccupied(attack *core.NetworkCommand) error {
 		return perrors.Errorf("port %s has been occupied", attack.Port)
 	}
 
-	args := fmt.Sprintf("-p=%s", attack.Port)
-	cmd := bpm.DefaultProcessBuilder("PortOccupyTool", args).Build(context.Background())
-
-	cmd.SysProcAttr = &syscall.SysProcAttr{}
-	zapLogger, err := zap.NewDevelopment()
-	if err != nil {
-		return err
-	}
-	logger := zapr.NewLogger(zapLogger)
-	backgroundProcessManager := bpm.StartBackgroundProcessManager(nil, logger)
-	_, err = backgroundProcessManager.StartProcess(context.Background(), cmd)
-	if err != nil {
+	cmd := exec.Command("PortOccupyTool", "-p="+attack.Port)
+	if err := startBackground(cmd); err != nil {
 		return perrors.WithStack(err)
 	}
 
