@@ -88,7 +88,7 @@ func (n *FileCommand) validFileModify() error {
 		return errors.New("file name is required")
 	}
 
-	// FileTool passes the decimal digits directly to chmod.
+	// The decimal digits represent an octal chmod mode, e.g. 755.
 	digits := strconv.FormatUint(uint64(n.Privilege), 10)
 	if _, err := strconv.ParseUint(digits, 8, 12); err != nil || n.Privilege == 0 {
 		return errors.New("privilege must be nonzero octal digits up to 7777")

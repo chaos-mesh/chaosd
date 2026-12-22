@@ -14,52 +14,47 @@
 package main
 
 import (
+	"errors"
+	"flag"
 	"fmt"
-	"net/http"
-
-	"github.com/pingcap/errors"
-	"github.com/pingcap/log"
-	"github.com/spf13/cobra"
-	"go.uber.org/zap"
+	"net"
+	"os"
+	"os/signal"
+	"syscall"
 )
 
-func PortOccupyTool() error {
-	var Port string
-	var rootCmd = &cobra.Command{
-		Use:   "http server start",
-		Short: "http server start",
-		Run: func(_ *cobra.Command, _ []string) {
-			startHTTP(Port)
-		},
-	}
-
-	rootCmd.Flags().StringVarP(&Port, "port", "p", "", "port to occupy")
-	if err := rootCmd.Execute(); err != nil {
-		return errors.WithStack(err)
-	}
-
-	return nil
-}
-
-func generateHTTPPort(port string) string {
-	s := fmt.Sprintf(":%s", port)
-	return s
-}
-
-func startHTTP(porttoOccupy string) {
-
-	s := generateHTTPPort(porttoOccupy)
-
-	http.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintf(w, "Hello cmd!")
-	})
-	if err := http.ListenAndServe(s, nil); err != nil {
-		log.Error("ListenAndServe", zap.Error(err))
-	}
-}
-
 func main() {
-	if err := PortOccupyTool(); err != nil {
-		log.Error("PortOccupyTool run fail", zap.Error(err))
+	port, err := parsePort(os.Args[1:])
+	if err == nil {
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+		err = occupyPort(port, stop)
 	}
+	if err != nil && !errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func parsePort(args []string) (string, error) {
+	flags := flag.NewFlagSet("PortOccupyTool", flag.ContinueOnError)
+	var port string
+	flags.StringVar(&port, "p", "", "port to occupy")
+	flags.StringVar(&port, "port", "", "port to occupy")
+	if err := flags.Parse(args); err != nil {
+		return "", err
+	}
+	if port == "" {
+		return "", errors.New("port is required")
+	}
+	return port, nil
+}
+
+func occupyPort(port string, stop <-chan os.Signal) error {
+	listener, err := net.Listen("tcp", ":"+port)
+	if err != nil {
+		return err
+	}
+	<-stop
+	return listener.Close()
 }

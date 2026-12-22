@@ -72,12 +72,18 @@ if [[ ! -x "$destination/tproxy" || $(cat "$destination/.tproxy-version" 2>/dev/
     echo "$TPROXY_VERSION-$arch" > "$destination/.tproxy-version"
 fi
 
-if [[ ! -f "$destination/byteman/lib/byteman.jar" || $(cat "$destination/.byteman-version" 2>/dev/null || true) != "$BYTEMAN_VERSION" ]]; then
+if [[ ! -f "$destination/byteman/lib/byteman.jar" || $(cat "$destination/.byteman-version" 2>/dev/null || true) != "$BYTEMAN_VERSION-runtime" ]]; then
     directory="byteman-chaos-mesh-download-$BYTEMAN_VERSION"
     archive="$cache/$directory.tar.gz"
     download "https://mirrors.chaos-mesh.org/$directory.tar.gz" "$archive"
     tar -xzf "$archive" -C "$staging"
+    source_dir="$staging/$directory"
+    mkdir -p "$staging/byteman"/{bin,docs,lib}
+    cp "$source_dir/README" "$staging/byteman/"
+    cp "$source_dir"/bin/{bminstall,bmsubmit}.sh "$staging/byteman/bin/"
+    cp "$source_dir"/docs/{copyright,third_party_licenses}.txt "$staging/byteman/docs/"
+    cp "$source_dir"/lib/*.jar "$staging/byteman/lib/"
     rm -rf "$destination/byteman"
-    mv "$staging/$directory" "$destination/byteman"
-    echo "$BYTEMAN_VERSION" > "$destination/.byteman-version"
+    mv "$staging/byteman" "$destination/byteman"
+    echo "$BYTEMAN_VERSION-runtime" > "$destination/.byteman-version"
 fi
