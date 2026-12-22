@@ -6,7 +6,7 @@ Chaosd injects faults on Linux hosts. Its Cobra CLI and Gin HTTP service share t
 
 - Trace the affected fault through CLI construction in `cmd`, validation and defaults in `pkg/core`, HTTP binding in `pkg/server/httpserver`, both dispatch paths in `pkg/server/chaosd`, persistence, and recovery. Update affected paths as needed, including the kind mapping in `pkg/core/experiment.go`. Check route registration in `pkg/server/httpserver/server.go` when changing HTTP availability.
 - Keep serialized recovery fields compatible with existing experiments. Preserve values captured during execution, such as PIDs and original permissions, through the final store update. Keep disk CLI and service configurations distinct.
-- The host wiring in `pkg/server/server.go` and `cmd/server/module.go` uses `pkg/crclient.NodeCRClient` with the Chaosd process PID. `pkg/container` is outside the active wiring. Preserve its exported interfaces and the public gRPC helpers in `pkg/utils` unless the task explicitly changes their APIs.
+- `pkg/server/server.go` wires `chaosd.NewHostNetwork` into the four-method `NetworkDaemon` interface. Keep ipset, iptables, tc, and resolver operations local to the host. Test with a fake command runner and temporary resolver and hosts paths.
 - Look in `pkg/scheduler` for in-memory scheduling and `pkg/store` for persisted experiment data. The `Makefile`, `Dockerfile`, `hack`, `.github/workflows`, and `tools` cover builds, packaging, and CI.
 
 ## Validate safely
@@ -26,7 +26,7 @@ Chaosd injects faults on Linux hosts. Its Cobra CLI and Gin HTTP service share t
 
 ## Manage dependencies and caches
 
-- Treat the Chaos Mesh main and API modules, their daemon interfaces, and packaged helpers as a compatibility set. Before changing dependencies or root `go.mod` replacements, check effective versions and the upstream requirement behind each replacement.
+- Check the shared Chaos Mesh protobuf types, tproxy configuration, clock helpers, and packaged tools for compatibility when upgrading. Verify the main binary's package graph separately from upstream module requirements.
 - Before installing or building, check project cache conventions and `go env GOCACHE GOMODCACHE GOPATH`. Reuse project or default shared caches across tasks, checkouts, and agents. Isolate source, test output, and runtime state. Pass selected cache paths to delegated work and rerun tests with `go test -count=1`.
 - If a cache is unwritable, find a writable shared cache or request permission for the required directory. Use a temporary cache only if shared caches are unavailable or corrupted, or for explicit cold-cache validation. Record the reason, path, and cleanup plan.
 - Reuse BuildKit cache mounts or fixed volumes with IDs suited to the platform and toolchain. Reuse matching `bin/tools` outputs and versioned downloads from the helper cache. `hack/dependency-versions.sh` pins helper versions. `hack/install-tools.sh` maps architectures and installs helpers using `CHAOSD_TOOLS_CACHE` when set.

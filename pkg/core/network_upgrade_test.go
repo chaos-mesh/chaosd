@@ -86,3 +86,45 @@ func TestBandwidthRatePreservesUnits(t *testing.T) {
 		})
 	}
 }
+
+func TestCompressNameCompatibility(t *testing.T) {
+	const uid = "3c5528e1-4c32-4f80-983c-913ad7e860e2"
+	for _, tc := range []struct {
+		uid    string
+		length int
+		want   string
+	}{
+		{uid, 19, "3c552_e0172bc4fd04_"},
+		{uid, 20, "3c552_e0172bc4fd046_"},
+		{"abcde", 19, "abcde_"},
+		{"abcdef", 20, "abcde_252f10c83610e_"},
+	} {
+		if got := compressName(tc.uid, tc.length); got != tc.want {
+			t.Errorf("compressName(%q, %d) = %q, want %q", tc.uid, tc.length, got, tc.want)
+		}
+	}
+}
+
+func TestBandwidthPeakRatePair(t *testing.T) {
+	peak, burst := uint64(32000000), uint32(1500)
+	for _, tc := range []struct {
+		peak      *uint64
+		burst     *uint32
+		wantPeak  uint64
+		wantBurst uint32
+	}{
+		{&peak, &burst, peak, burst},
+		{&peak, nil, 0, 0},
+		{nil, &burst, 0, 0},
+	} {
+		spec := &BandwidthSpec{Rate: "3mbps", Limit: 10000, Buffer: 1000, Peakrate: tc.peak, Minburst: tc.burst}
+		got, err := spec.ToTbf()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Rate != spec.Rate || got.Limit != spec.Limit || got.Buffer != spec.Buffer ||
+			got.PeakRate != tc.wantPeak || got.MinBurst != tc.wantBurst {
+			t.Errorf("ToTbf(%+v) = %v", spec, got)
+		}
+	}
+}

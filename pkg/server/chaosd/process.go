@@ -28,6 +28,15 @@ import (
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
 
+// Helpers outlive the CLI. In server mode, reap them when they exit.
+func startBackground(cmd *exec.Cmd) error {
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
 type processAttack struct{}
 
 var ProcessAttack AttackType = processAttack{}

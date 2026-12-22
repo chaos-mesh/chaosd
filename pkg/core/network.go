@@ -14,6 +14,7 @@
 package core
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -23,7 +24,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/chaos-mesh/chaos-mesh/controllers/podnetworkchaos/netutils"
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
 	"github.com/pingcap/errors"
 
@@ -533,6 +533,15 @@ func (n *NetworkCommand) AdditionalChain(ipset, device, uid string) ([]*pb.Chain
 	return chains, nil
 }
 
+// Match Chaos Mesh netutils.CompressName with an empty suffix for existing chains.
+func compressName(uid string, length int) string {
+	if len(uid) < 6 {
+		return uid + "_"
+	}
+	hash := fmt.Sprintf("%x", sha256.Sum256([]byte(uid[5:])))
+	return uid[:5] + "_" + hash[:length-7] + "_"
+}
+
 func (n *NetworkCommand) getAdditionalChain(ipset, device, direction, uid string) ([]*pb.Chain, error) {
 	var directionStr string
 	var directionChain pb.Chain_Direction
@@ -548,11 +557,10 @@ func (n *NetworkCommand) getAdditionalChain(ipset, device, direction, uid string
 	}
 
 	chains := make([]*pb.Chain, 0, 2)
-	// The `targetLength`s in `netutils.CompressName()` are different because of
-	// the need to distinguish between the different chains.
+	// ACCEPT and DROP chains use different lengths to distinguish them.
 	if len(n.AcceptTCPFlags) > 0 {
 		chains = append(chains, &pb.Chain{
-			Name:      fmt.Sprintf("%s/%s", directionStr, netutils.CompressName(uid, 19, "")),
+			Name:      fmt.Sprintf("%s/%s", directionStr, compressName(uid, 19)),
 			Ipsets:    []string{ipset},
 			Direction: directionChain,
 			Protocol:  n.IPProtocol,
@@ -564,7 +572,7 @@ func (n *NetworkCommand) getAdditionalChain(ipset, device, direction, uid string
 
 	if n.Action == NetworkPartitionAction {
 		chains = append(chains, &pb.Chain{
-			Name:      fmt.Sprintf("%s/%s", directionStr, netutils.CompressName(uid, 20, "")),
+			Name:      fmt.Sprintf("%s/%s", directionStr, compressName(uid, 20)),
 			Ipsets:    []string{ipset},
 			Direction: directionChain,
 			Protocol:  n.IPProtocol,

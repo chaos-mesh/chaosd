@@ -14,16 +14,13 @@
 package chaosd
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os/exec"
 	"strconv"
 	"strings"
-	"syscall"
 
-	"github.com/chaos-mesh/chaos-mesh/pkg/bpm"
-	"github.com/go-logr/zapr"
 	"github.com/pingcap/log"
 	"github.com/shirou/gopsutil/v4/process"
 	"go.uber.org/zap"
@@ -62,7 +59,7 @@ func stressCommandArgs(attack *core.StressCommand) (string, []string, error) {
 	}
 }
 
-func (stressAttack) Attack(options core.AttackConfig, _ Environment) (err error) {
+func (stressAttack) Attack(options core.AttackConfig, _ Environment) error {
 	attack := options.(*core.StressCommand)
 	stressorTool, args, err := stressCommandArgs(attack)
 	if err != nil {
@@ -71,22 +68,9 @@ func (stressAttack) Attack(options core.AttackConfig, _ Environment) (err error)
 
 	log.Info("stressors normalize", zap.String("arguments", strings.Join(args, " ")))
 
-	cmd := bpm.DefaultProcessBuilder(stressorTool, args...).
-		Build(context.Background())
-
-	// Build will set SysProcAttr.Pdeathsig = syscall.SIGTERM, and so stress-ng will exit while chaosd exit
-	// so reset it here
-	cmd.SysProcAttr = &syscall.SysProcAttr{}
-
-	zapLogger, err := zap.NewDevelopment()
-	if err != nil {
+	cmd := exec.Command(stressorTool, args...)
+	if err := startBackground(cmd); err != nil {
 		return err
-	}
-	logger := zapr.NewLogger(zapLogger)
-	backgroundProcessManager := bpm.StartBackgroundProcessManager(nil, logger)
-	_, err = backgroundProcessManager.StartProcess(context.Background(), cmd)
-	if err != nil {
-		return
 	}
 
 	attack.StressngPid = int32(cmd.Process.Pid)

@@ -19,8 +19,6 @@ import (
 	"github.com/pingcap/log"
 	"github.com/spf13/cobra"
 	"go.uber.org/zap"
-	ctrl "sigs.k8s.io/controller-runtime"
-	ctrlzap "sigs.k8s.io/controller-runtime/pkg/log/zap"
 
 	"github.com/chaos-mesh/chaosd/cmd/attack"
 	"github.com/chaos-mesh/chaosd/cmd/completion"
@@ -63,9 +61,6 @@ func setLog() {
 		return
 	}
 	log.ReplaceGlobals(lg, r)
-
-	// set log of controller-runtime, so that can print logs in chaos mesh
-	ctrl.SetLogger(ctrlzap.New(ctrlzap.UseDevMode(true)))
 
 	// only in debug mode print log of go.uber.org/fx
 	if strings.ToLower(logLevel) == "debug" {

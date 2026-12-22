@@ -16,9 +16,6 @@ package chaosd
 import (
 	"sync"
 
-	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon"
-	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
-
 	"github.com/chaos-mesh/chaosd/pkg/config"
 	"github.com/chaos-mesh/chaosd/pkg/core"
 	"github.com/chaos-mesh/chaosd/pkg/scheduler"
@@ -34,7 +31,7 @@ type Server struct {
 	iptablesRule core.IptablesRuleStore
 	tcRule       core.TCRuleStore
 	conf         *config.Config
-	svr          pb.ChaosDaemonServer
+	svr          NetworkDaemon
 
 	CmdPools map[string]*utils.CommandPools
 
@@ -48,7 +45,7 @@ func NewServer(
 	ipset core.IPSetRuleStore,
 	iptables core.IptablesRuleStore,
 	tc core.TCRuleStore,
-	svr *chaosdaemon.DaemonServer,
+	svr NetworkDaemon,
 	cron scheduler.Scheduler,
 ) *Server {
 	return &Server{

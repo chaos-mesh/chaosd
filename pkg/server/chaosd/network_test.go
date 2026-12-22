@@ -148,7 +148,6 @@ func TestRecoverTCQueryFailure(t *testing.T) {
 }
 
 type recordingDaemon struct {
-	pb.UnimplementedChaosDaemonServer
 	mu     sync.Mutex
 	failTC int
 	setDNS func() error
@@ -258,8 +257,7 @@ func openNetworkServer(t *testing.T, path string, d *recordingDaemon) (*Server, 
 	store := &dbstore.DB{DB: db}
 	exps, runs := experiment.NewStore(store), experiment.NewRunStore(store)
 	s := NewServer(nil, exps, runs, network.NewIPSetRuleStore(store), network.NewIptablesRuleStore(store),
-		network.NewTCRuleStore(store), nil, scheduler.NewScheduler(runs, exps))
-	s.svr = d
+		network.NewTCRuleStore(store), d, scheduler.NewScheduler(runs, exps))
 	return s, db
 }
 

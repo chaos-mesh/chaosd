@@ -25,9 +25,7 @@ import (
 
 	"github.com/pingcap/errors"
 
-	"github.com/chaos-mesh/chaos-mesh/api/v1alpha1"
 	"github.com/chaos-mesh/chaos-mesh/pkg/chaosdaemon/pb"
-	"github.com/chaos-mesh/chaos-mesh/pkg/netem"
 )
 
 // NetworkRuleChange is one experiment's delta, never a snapshot of other experiments.
@@ -356,7 +354,12 @@ type BandwidthSpec struct {
 // ToTbf preserves the rate unit for both initial injection and replay.
 // tc interprets a bare number as bits per second.
 func (in *BandwidthSpec) ToTbf() (*pb.Tbf, error) {
-	return netem.FromBandwidth((*v1alpha1.BandwidthSpec)(in))
+	tbf := &pb.Tbf{Rate: in.Rate, Limit: in.Limit, Buffer: in.Buffer}
+	if in.Peakrate != nil && in.Minburst != nil {
+		tbf.PeakRate = *in.Peakrate
+		tbf.MinBurst = *in.Minburst
+	}
+	return tbf, nil
 }
 
 func validBandwidthRate(rate string) bool {

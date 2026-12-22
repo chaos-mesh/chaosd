@@ -20,7 +20,7 @@ IMAGE_TAG := $(if $(IMAGE_TAG),$(IMAGE_TAG),latest)
 IMAGE_NAME ?= chaosd
 
 comma := ,
-CHAOSD_TAGS := no_dynamic_plugins nomsgpack $(subst $(comma), ,$(BUILD_TAGS))
+CHAOSD_TAGS := nomsgpack $(subst $(comma), ,$(BUILD_TAGS))
 
 ifeq ($(SWAGGER),1)
 	CHAOSD_TAGS += swagger_server
