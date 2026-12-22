@@ -166,11 +166,10 @@ func NewJVMMySQLCommand(dep fx.Option, options *core.JVMCommand) *cobra.Command 
 }
 
 func jvmCommandFunc(options *core.JVMCommand, chaos *chaosd.Server) {
-	options.CompleteDefaults()
-
 	if err := options.Validate(); err != nil {
 		utils.ExitWithError(utils.ExitBadArgs, err)
 	}
+	options.CompleteDefaults()
 
 	uid, err := chaos.ExecuteAttack(chaosd.JVMAttack, options, core.CommandMode)
 	if err != nil {

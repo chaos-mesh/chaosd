@@ -52,10 +52,7 @@ func TestAttackFlagGuards(t *testing.T) {
 		{[]string{"--fallocate=false"}, true},
 		{[]string{"--fallocate", "false"}, false},
 		{[]string{"--path", "/tmp/a"}, true},
-		{[]string{"--path", ""}, false},
-		{[]string{"--dns-server", ""}, false},
-		{[]string{"--dns-domain-name", ""}, false},
-		{[]string{"--dns-ip", ""}, false},
+		{[]string{"--path", ""}, true},
 	} {
 		cmd := NewAttackCommand()
 		cmd.SilenceErrors, cmd.SilenceUsage = true, true
@@ -63,9 +60,6 @@ func TestAttackFlagGuards(t *testing.T) {
 		probe := &cobra.Command{Use: "probe", Run: func(*cobra.Command, []string) { ran = true }}
 		probe.Flags().Bool("fallocate", true, "")
 		probe.Flags().String("path", "", "")
-		probe.Flags().String("dns-server", "", "")
-		probe.Flags().String("dns-domain-name", "", "")
-		probe.Flags().String("dns-ip", "", "")
 		cmd.AddCommand(probe)
 		cmd.SetArgs(append([]string{"probe"}, tc.args...))
 		err := cmd.Execute()

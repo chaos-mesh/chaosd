@@ -126,9 +126,8 @@ func (n *NetworkCommand) validateNetworkRules() error {
 	if n.Device == "" {
 		return errors.New("device is required")
 	}
-	if err := trimOptional("network target", &n.IPAddress, &n.Hostname); err != nil {
-		return err
-	}
+	n.IPAddress = strings.TrimSpace(n.IPAddress)
+	n.Hostname = strings.TrimSpace(n.Hostname)
 	if !utils.CheckIPs(n.IPAddress) {
 		return errors.Errorf("ip addressed %s not valid", n.IPAddress)
 	}
@@ -136,18 +135,13 @@ func (n *NetworkCommand) validateNetworkRules() error {
 		return n.validNetworkBandwidth()
 	}
 
-	protocol := strings.TrimSpace(n.IPProtocol)
-	if n.IPProtocol != "" && (protocol == "" || !utils.CheckIPProtocols(protocol)) {
+	n.IPProtocol = strings.TrimSpace(n.IPProtocol)
+	if !utils.CheckIPProtocols(n.IPProtocol) {
 		return errors.Errorf("ip-protocol %q must be tcp, udp, icmp or all", n.IPProtocol)
 	}
-	n.IPProtocol = protocol
-	if n.AcceptTCPFlags != "" && n.NeedAdditionalChains() {
-		if n.IPProtocol != "tcp" {
-			return errors.New("protocol should be 'tcp' when set accept-tcp-flags")
-		}
-		if err := trimOptional("accept-tcp-flags", &n.AcceptTCPFlags); err != nil {
-			return err
-		}
+	n.AcceptTCPFlags = strings.TrimSpace(n.AcceptTCPFlags)
+	if n.AcceptTCPFlags != "" && n.NeedAdditionalChains() && n.IPProtocol != "tcp" {
+		return errors.New("protocol should be 'tcp' when set accept-tcp-flags")
 	}
 	if n.Action == NetworkPartitionAction {
 		n.Direction = strings.TrimSpace(n.Direction)
@@ -164,7 +158,7 @@ func (n *NetworkCommand) validNetworkBandwidth() error {
 		return errors.New("bandwidth requires a positive limit and buffer")
 	}
 	n.Rate = strings.TrimSpace(n.Rate)
-	if rate, err := convertUnitToBytes(n.Rate); err != nil || rate == 0 {
+	if !validBandwidthRate(n.Rate) {
 		return errors.New("bandwidth rate must be positive with a bps, kbps, mbps, gbps or tbps suffix and no spaces, e.g. 10mbps")
 	}
 	if (n.Peakrate == nil) != (n.Minburst == nil) {
@@ -177,9 +171,8 @@ func (n *NetworkCommand) validNetworkBandwidth() error {
 }
 
 func (n *NetworkCommand) validateNetem() error {
-	if err := trimOptional("network filter", &n.SourcePort, &n.EgressPort); err != nil {
-		return err
-	}
+	n.SourcePort = strings.TrimSpace(n.SourcePort)
+	n.EgressPort = strings.TrimSpace(n.EgressPort)
 	if !utils.CheckPorts(n.SourcePort) {
 		return errors.Errorf("source ports %s not valid", n.SourcePort)
 	}
@@ -199,16 +192,16 @@ func (n *NetworkCommand) validateNetem() error {
 	}
 
 	n.Percent = strings.TrimSpace(n.Percent)
-	if n.Percent == "" || !utils.CheckPercent(n.Percent) {
-		return errors.New("percent must be between 0 and 100")
+	if percent, err := strconv.ParseFloat(n.Percent, 32); err != nil || !(percent > 0 && percent <= 100) {
+		return errors.New("percent must be greater than 0 and at most 100")
 	}
 	return nil
 }
 
 func (n *NetworkCommand) validNetworkDNS() error {
-	if err := trimOptional("DNS parameter", &n.DNSServer, &n.DNSIp, &n.DNSDomainName); err != nil {
-		return err
-	}
+	n.DNSServer = strings.TrimSpace(n.DNSServer)
+	n.DNSIp = strings.TrimSpace(n.DNSIp)
+	n.DNSDomainName = strings.TrimSpace(n.DNSDomainName)
 	if !n.NeedApplyDNSServer() && !n.NeedApplyEtcHosts() {
 		return errors.New("specify dns-server or both dns-domain-name and dns-ip")
 	}

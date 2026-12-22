@@ -63,7 +63,7 @@ func (s *StressCommand) Validate() error {
 			return errors.New("CPU workers must be nonzero")
 		}
 	case StressMemAction:
-		if s.Options != nil {
+		if len(s.Options) > 0 {
 			return errors.New("memory stress no longer accepts options. Use size, workers and time directly")
 		}
 		if s.Workers <= 0 {

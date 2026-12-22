@@ -16,6 +16,7 @@ package core
 import (
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,7 +88,7 @@ func TestDiskPreProcessDurationValidation(t *testing.T) {
 				invalid  bool
 			}{
 				{"", false},
-				{" ", true},
+				{" ", false},
 				{"100ms", false},
 				{"0", true},
 				{"-1s", true},
@@ -108,7 +109,7 @@ func TestDiskPreProcessDurationValidation(t *testing.T) {
 						assert.Nil(t, config)
 						assert.Equal(t, dir, opt.Path, "invalid duration must be rejected before preparing a file path")
 					} else if assert.NoError(t, err) && assert.NotNil(t, config) {
-						assert.Equal(t, tc.duration, config.Duration)
+						assert.Equal(t, strings.TrimSpace(tc.duration), config.Duration)
 					}
 					entries, err := os.ReadDir(dir)
 					assert.NoError(t, err)

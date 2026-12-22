@@ -90,10 +90,9 @@ func NewHTTPAttackOption() *HTTPAttackOption {
 
 func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 	// Requests finish after count GETs and need no recovery timer.
-	if o.Action == HTTPRequestAction && o.Duration == "" {
-		if err := trimOptional("schedule", &o.Schedule); err != nil {
-			return nil, err
-		}
+	if o.Action == HTTPRequestAction && strings.TrimSpace(o.Duration) == "" {
+		o.Duration = ""
+		o.Schedule = strings.TrimSpace(o.Schedule)
 	} else if err := o.Validate(); err != nil {
 		return nil, err
 	}
@@ -114,14 +113,13 @@ func (o *HTTPAttackOption) PreProcess() (*HTTPAttackConfig, error) {
 		if o.Path != "" {
 			rule.Selector.Path = &o.Path
 		}
-		if err := trimOptional("method", &o.Method); err != nil {
-			return nil, err
-		}
+		o.Method = strings.TrimSpace(o.Method)
 		if o.Method != "" {
 			rule.Selector.Method = &o.Method
 		}
+		o.Code = strings.TrimSpace(o.Code)
 		if o.Code != "" {
-			code, err := strconv.Atoi(strings.TrimSpace(o.Code))
+			code, err := strconv.Atoi(o.Code)
 			if err != nil || code < 100 || code > 599 {
 				return nil, errors.New("code must be an HTTP status between 100 and 599")
 			}

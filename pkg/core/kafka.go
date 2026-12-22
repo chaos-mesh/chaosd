@@ -123,9 +123,7 @@ func (c *KafkaCommand) Validate() error {
 }
 
 func (c *KafkaCommand) validateAuthMechanism() error {
-	if err := trimOptional("authMechanism", &c.AuthMechanism); err != nil {
-		return err
-	}
+	c.AuthMechanism = strings.TrimSpace(c.AuthMechanism)
 	if c.Username != "" && c.AuthMechanism == "" {
 		return errors.New("auth mechanism is required")
 	}

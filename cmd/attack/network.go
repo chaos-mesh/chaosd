@@ -93,7 +93,7 @@ func NewNetworkLossCommand(dep fx.Option, options *core.NetworkCommand) *cobra.C
 		},
 	}
 
-	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to drop, from 0 to 100")
+	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to drop, greater than 0 and at most 100")
 	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", options.Correlation, "Packet loss correlation as a percentage, from 0 to 100")
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
 	cmd.Flags().StringVarP(&options.EgressPort, "egress-port", "e", "",
@@ -122,7 +122,7 @@ func NewNetworkCorruptCommand(dep fx.Option, options *core.NetworkCommand) *cobr
 		},
 	}
 
-	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to corrupt, from 0 to 100")
+	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to corrupt, greater than 0 and at most 100")
 	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", options.Correlation, "Packet corruption correlation as a percentage, from 0 to 100")
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
 	cmd.Flags().StringVarP(&options.EgressPort, "egress-port", "e", "",
@@ -151,7 +151,7 @@ func NetworkDuplicateCommand(dep fx.Option, options *core.NetworkCommand) *cobra
 		},
 	}
 
-	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to duplicate, from 0 to 100")
+	cmd.Flags().StringVar(&options.Percent, "percent", "1", "Percentage of packets to duplicate, greater than 0 and at most 100")
 	cmd.Flags().StringVarP(&options.Correlation, "correlation", "c", options.Correlation, "Packet duplication correlation as a percentage, from 0 to 100")
 	cmd.Flags().StringVarP(&options.Device, "device", "d", "", "Network interface to affect (required)")
 	cmd.Flags().StringVarP(&options.EgressPort, "egress-port", "e", "",

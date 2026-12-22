@@ -15,6 +15,7 @@ package core
 
 import (
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -84,9 +85,8 @@ func (config *CommonAttackConfig) CompleteDefaults() {}
 
 // Validate does a basic validation of common parameters
 func (config *CommonAttackConfig) Validate() error {
-	if err := trimOptional("schedule or duration", &config.Schedule, &config.Duration); err != nil {
-		return err
-	}
+	config.Schedule = strings.TrimSpace(config.Schedule)
+	config.Duration = strings.TrimSpace(config.Duration)
 	if config.Schedule != "" {
 		return config.validatePositiveDuration()
 	}
@@ -113,15 +113,11 @@ func (config *CommonAttackConfig) GetUID() string {
 	return config.UID
 }
 
-func trimOptional(name string, values ...*string) error {
-	for _, value := range values {
-		trimmed := strings.TrimSpace(*value)
-		if *value != "" && trimmed == "" {
-			return errors.Errorf("%s must not be blank", name)
-		}
-		*value = trimmed
-	}
-	return nil
+// parseQuantity splits a decimal integer and an optional ASCII unit.
+func parseQuantity(value string) (uint64, string, error) {
+	digits := strings.TrimRight(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	n, err := strconv.ParseUint(digits, 10, 64)
+	return n, strings.ToLower(value[len(digits):]), err
 }
 
 func validateConfigFile(path, field string, access int) error {

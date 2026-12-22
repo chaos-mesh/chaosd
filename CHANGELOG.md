@@ -8,10 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Network `loss`, `corrupt` and `duplicate` require a percentage greater than 0 and at most 100. Correlation can still be 0. [#322](https://github.com/chaos-mesh/chaosd/pull/322)
+- Optional attack strings can be empty and optional JSON fields can be `null`. Memory stress accepts an empty `options` array. [#322](https://github.com/chaos-mesh/chaosd/pull/322)
 - Network `down` and `flood` require an explicit positive duration. Replace `-1` and `0` with a finite duration. Floods require at least `10ms` and a positive iperf rate. [#319](https://github.com/chaos-mesh/chaosd/pull/319)
 - Network port filters accept values from 0 to 65535 and reject reversed ranges. [#319](https://github.com/chaos-mesh/chaosd/pull/319)
 - Redis `cache-limit` validates sizes and rejects percentages that yield less than one byte. Use `--size 0` or `"cacheSize": "0"` to remove the limit. [#319](https://github.com/chaos-mesh/chaosd/pull/319)
 - Trim surrounding whitespace in structured CLI and HTTP inputs. Keep numbers and units together in bandwidth and flood rates. [#321](https://github.com/chaos-mesh/chaosd/pull/321)
+
+### Fixed
+
+- Go clients preserve `fallocate: false` and `flushConfig: false` in HTTP requests. Redis Sentinel shutdown failures are now reported. [#322](https://github.com/chaos-mesh/chaosd/pull/322)
+- JVM latency treats integer milliseconds as decimal even with leading zeros. New JVM experiments show their action in search results. [#322](https://github.com/chaos-mesh/chaosd/pull/322)
+- UID searches accept explicit defaults such as `--limit=0` and `--asc=false`. [#322](https://github.com/chaos-mesh/chaosd/pull/322)
 
 ## [1.7.0] - 2026-12-20
 

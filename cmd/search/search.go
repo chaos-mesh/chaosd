@@ -14,7 +14,6 @@
 package search
 
 import (
-	"fmt"
 	"os"
 	"time"
 
@@ -43,16 +42,6 @@ func NewSearchCommand() *cobra.Command {
 		Use:   "search [UID]",
 		Short: "Find experiments by UID, status, or kind",
 		Args:  cobra.MaximumNArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) == 1 {
-				for _, name := range []string{"all", "status", "kind", "offset", "limit", "asc"} {
-					if cmd.Flags().Changed(name) {
-						return fmt.Errorf("unexpected argument %q with --%s (use --flag=false for boolean flags)", args[0], name)
-					}
-				}
-			}
-			return nil
-		},
 		Run: func(_ *cobra.Command, args []string) {
 			if len(args) > 0 {
 				options.UID = args[0]
