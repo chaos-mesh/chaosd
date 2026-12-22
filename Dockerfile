@@ -43,9 +43,10 @@ ENV http_proxy=$HTTP_PROXY
 ENV https_proxy=$HTTPS_PROXY
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates tzdata iptables ipset iproute2 net-tools iperf fuse util-linux \
+    ca-certificates tzdata iptables ebtables ipset iproute2 net-tools iperf fuse util-linux procps \
     && rm -rf /var/lib/apt/lists/*
-RUN update-alternatives --set iptables /usr/sbin/iptables-legacy
+RUN update-alternatives --set iptables /usr/sbin/iptables-legacy \
+    && update-alternatives --set ebtables /usr/sbin/ebtables-legacy
 
 ENV RUST_BACKTRACE=1
 ENV PATH="/usr/local/bin/tools:${PATH}"

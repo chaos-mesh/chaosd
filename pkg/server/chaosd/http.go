@@ -21,8 +21,11 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pkg/errors"
@@ -46,65 +49,96 @@ func (attackHTTP) Attack(options core.AttackConfig, _ Environment) error {
 		return attackHTTPRequest(attackConf)
 	}
 
-	cmd := exec.Command("tproxy", "-i", "-vv")
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		return errors.Wrap(err, "create stdin pipe")
-	}
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return errors.Wrap(err, "create stdout pipe")
-	}
-
-	err = cmd.Start()
-	if err != nil {
-		return errors.Wrapf(err, "start command `%s`", cmd.String())
-	}
-
 	config, err := json.Marshal(&attackConf.Config)
-	attackConf.Logger.Info(string(config))
 	if err != nil {
 		return errors.Wrap(err, "applying HTTP attack")
 	}
-
+	attackConf.Logger.Info(string(config))
 	req, err := http.NewRequest(http.MethodPut, "/", bytes.NewReader(config))
 	if err != nil {
 		return errors.Wrap(err, "create http request")
 	}
 
-	err = req.Write(stdin)
+	childStdin, parentWrite, err := openTproxyStdin()
 	if err != nil {
-		return errors.Wrap(err, "cannot request tproxy")
+		return errors.Wrap(err, "create tproxy stdin")
+	}
+	cmd := exec.Command("tproxy", "-i", "-vv")
+	cmd.Stdin = childStdin
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		childStdin.Close()
+		parentWrite.Close()
+		return errors.Wrap(err, "create stdout pipe")
 	}
 
+	err = cmd.Start()
+	childStdin.Close()
+	if err != nil {
+		parentWrite.Close()
+		return errors.Wrapf(err, "start command `%s`", cmd.String())
+	}
+
+	body, err := configureTproxy(req, parentWrite, stdout)
+	stdout.Close()
+	if err != nil {
+		// Give tproxy a chance to restore networking before forcing it to exit.
+		_ = cmd.Process.Signal(syscall.SIGTERM)
+		timer := time.AfterFunc(2*time.Second, func() { _ = cmd.Process.Kill() })
+		_ = cmd.Wait()
+		timer.Stop()
+		return err
+	}
+
+	attackConf.Logger.Info(string(body))
+	attackConf.ProxyPID = cmd.Process.Pid
+	return errors.Wrapf(cmd.Process.Release(), "release tproxy process %d", attackConf.ProxyPID)
+}
+
+// Interactive tproxy stops on EOF. Its own read-write FIFO keeps stdin open
+// even after the Chaosd CLI exits. Only the child should retain a reader.
+func openTproxyStdin() (*os.File, *os.File, error) {
+	dir, err := os.MkdirTemp("", "chaosd-tproxy-*")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer os.RemoveAll(dir)
+
+	path := filepath.Join(dir, "stdin")
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		return nil, nil, err
+	}
+	childStdin, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	parentWrite, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		childStdin.Close()
+		return nil, nil, err
+	}
+	return childStdin, parentWrite, nil
+}
+
+func configureTproxy(req *http.Request, stdin io.WriteCloser, stdout io.Reader) ([]byte, error) {
+	err := req.Write(stdin)
+	stdin.Close()
+	if err != nil {
+		return nil, errors.Wrap(err, "cannot request tproxy")
+	}
 	resp, err := http.ReadResponse(bufio.NewReader(stdout), req)
 	if err != nil {
-		return errors.Wrap(err, "cannot read response")
+		return nil, errors.Wrap(err, "cannot read response")
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, errors.Wrapf(err, "cannot read response body, %s", resp.Status)
 	}
 	if resp.StatusCode != http.StatusOK {
-		by, err := io.ReadAll(resp.Body)
-		if err != nil {
-			return errors.Wrapf(err, "cannot read err resp body, %s", resp.Status)
-		}
-		return errors.Errorf("%s: %s", resp.Status, string(by))
+		return nil, errors.Errorf("%s: %s", resp.Status, body)
 	}
-
-	by, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return errors.Wrapf(err, "cannot read resp body")
-	}
-	attackConf.Logger.Info(string(by))
-
-	attackConf.ProxyPID = cmd.Process.Pid
-	// In linux, a child process will become orphan process when a parent process dies.
-	// But Golang runtime maintains a finalizer for a child process.
-	// Release() will clear the finalizer for chaos-tproxy here.
-	err = cmd.Process.Release()
-	if err != nil {
-		return errors.Wrapf(err, "Fatal error : release process fail, please clear PID: %d", attackConf.ProxyPID)
-	}
-	return nil
+	return body, nil
 }
 
 func (attackHTTP) Recover(exp core.Experiment, _ Environment) error {

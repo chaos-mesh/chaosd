@@ -50,10 +50,11 @@ test -x /usr/local/bin/tools/byteman/bin/bminstall.sh
 test -x /usr/local/bin/tools/byteman/bin/bmsubmit.sh
 test -s /etc/ssl/certs/ca-certificates.crt
 test -f /usr/share/zoneinfo/UTC
-for command in tc ipset iptables ifconfig iperf stress-ng fusermount fallocate; do
+for command in tc ipset iptables ebtables-legacy sysctl ifconfig iperf stress-ng fusermount fallocate; do
     command -v "$command"
 done
 test "$(readlink /etc/alternatives/iptables)" = /usr/sbin/iptables-legacy
+test "$(readlink /etc/alternatives/ebtables)" = /usr/sbin/ebtables-legacy
 test "$RUST_BACKTRACE" = 1
 test ! -e /usr/local/bin/chaosd.dat
 EOF

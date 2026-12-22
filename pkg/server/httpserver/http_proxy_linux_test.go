@@ -60,6 +60,8 @@ func TestHTTPProxyHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	fmt.Fprint(os.Stdout, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+	// Exit before the test runner writes PASS to the closed stdout pipe.
+	os.Exit(0)
 }
 
 func TestHTTPProxyRoute(t *testing.T) {
