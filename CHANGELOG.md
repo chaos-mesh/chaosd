@@ -9,6 +9,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Changed
 
 - Reduce release archive and Docker image sizes. Chaosd now handles file operations without the standalone `FileTool`, and `PortOccupyTool` reserves a TCP port without serving HTTP.
+- Upgrade bundled `tproxy` to v0.6.0 and keep HTTP faults active after Chaosd sends the proxy configuration. The bundled binary requires glibc 2.34 or newer.
+
+### Fixed
+
+- Include `ebtables` and `procps` in the Docker image so HTTP faults can use `ebtables-legacy` and `sysctl`.
 
 ## [1.7.1] - 2026-12-22
 
