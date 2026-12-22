@@ -43,7 +43,7 @@ type RedisCommand struct {
 	Addr        string `json:"addr,omitempty"`
 	Password    string `json:"password,omitempty"`
 	Conf        string `json:"conf,omitempty"`
-	FlushConfig bool   `json:"flushConfig,omitempty"`
+	FlushConfig bool   `json:"flushConfig"`
 	RedisPath   string `json:"redisPath,omitempty"`
 	RequestNum  int    `json:"requestNum,omitempty"`
 	CacheSize   string `json:"cacheSize,omitempty"`
@@ -74,29 +74,28 @@ func (r *RedisCommand) Validate() error {
 			return errors.New("request-num must be positive")
 		}
 	case RedisCacheLimitAction:
+		r.Percent = strings.TrimSpace(r.Percent)
+		r.CacheSize = strings.TrimSpace(r.CacheSize)
 		if r.Percent != "" {
 			if r.CacheSize != "" {
 				return errors.New("only one of cacheSize and percent can be set")
 			}
-			r.Percent = strings.TrimSpace(r.Percent)
 			_, err := r.cachePercentage()
 			return err
 		}
 		if r.CacheSize == "" {
 			return errors.New("cacheSize or percent is required")
 		}
-		r.CacheSize = strings.TrimSpace(r.CacheSize)
 		return validateRedisCacheSize(r.CacheSize)
 	case RedisCacheExpirationAction:
 		r.Expiration = strings.TrimSpace(r.Expiration)
 		if expiration, err := time.ParseDuration(r.Expiration); err != nil || expiration < 0 {
 			return errors.New("expiration must be a non-negative duration")
 		}
-		option := strings.TrimSpace(r.Option)
-		if r.Option != "" && !ValidOptions[option] {
+		r.Option = strings.TrimSpace(r.Option)
+		if r.Option != "" && !ValidOptions[r.Option] {
 			return errors.New("option invalid")
 		}
-		r.Option = option
 	default:
 		return errors.Errorf("unsupported Redis action %s", r.Action)
 	}
@@ -114,12 +113,9 @@ func validateRedisCacheSize(size string) error {
 	if size == "0" {
 		return nil
 	}
-	suffix := strings.TrimLeft(size, "0123456789")
-	digits := strings.TrimSuffix(size, suffix)
-	unit, ok := redisSizeUnits[strings.ToLower(suffix)]
-	n, err := strconv.ParseUint(digits, 10, 64)
-	// Redis memtoull accepts up to 127 digits and units of at most two ASCII bytes.
-	if len(digits) > 127 || len(suffix) > 2 || !ok || err != nil || n == 0 || n > math.MaxUint64/unit {
+	n, suffix, err := parseQuantity(size)
+	unit, ok := redisSizeUnits[suffix]
+	if !ok || err != nil || n == 0 || n > math.MaxUint64/unit {
 		return errors.New("cacheSize must be a positive Redis size such as 100mb, or 0 to remove the limit")
 	}
 	return nil

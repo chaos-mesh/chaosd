@@ -87,7 +87,7 @@ sudo chaosd attack process stop --process "$target_pid"
 Chaosd generates a UUID for each new experiment by default.
 To supply your own UUID, use `--uid` in the CLI or the `uid` field in an HTTP creation request.
 
-Omit optional fields to use their defaults. An explicit empty UID or a JSON `null` value is rejected.
+Omit optional fields to use their defaults. A supplied UID cannot be empty or JSON `null`.
 For example, omitting the JVM port selects `9288` and passing `0` fails validation.
 Use `--flag=false` for boolean CLI flags, such as `--fallocate=false`.
 

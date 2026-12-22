@@ -35,7 +35,7 @@ func TestJVMValidateWithoutDefaults(t *testing.T) {
 	cmd.Class, cmd.Method = "C", " "
 	g.Expect(cmd.Validate()).To(gomega.MatchError("method not provided"))
 	cmd.Method, cmd.Name = "m", " "
-	g.Expect(cmd.Validate()).To(gomega.MatchError("name must not be blank"))
+	g.Expect(cmd.Validate()).To(gomega.Succeed())
 }
 
 func TestJVMCommand(t *testing.T) {
@@ -123,7 +123,6 @@ func TestJVMCommand(t *testing.T) {
 
 	for _, testCase := range testCases {
 		testCase.cmd.Port = NewJVMCommand().Port
-		testCase.cmd.CompleteDefaults()
 		err := testCase.cmd.Validate()
 		if len(testCase.errMsg) == 0 {
 			g.Expect(err).ShouldNot(gomega.HaveOccurred())
@@ -131,4 +130,12 @@ func TestJVMCommand(t *testing.T) {
 			g.Expect(err.Error()).Should(gomega.ContainSubstring(testCase.errMsg))
 		}
 	}
+}
+
+func TestJVMLatency(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	cmd := JVMCommand{Action: JVMLatencyAction}
+	g.Expect(cmd.SetLatency("0100")).To(gomega.Succeed())
+	g.Expect(cmd.LatencyDuration).To(gomega.Equal(100))
+	g.Expect(cmd.String()).To(gomega.Equal(JVMLatencyAction))
 }

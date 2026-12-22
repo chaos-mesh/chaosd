@@ -141,9 +141,7 @@ func (s *Server) shutdownSentinelServer(attack *core.RedisCommand, cli *redis.Cl
 		}
 	}
 
-	// If cli.Shutdown() runs successfully, the result will be nil and the err will be "connection refused"
-	result, err := cli.Shutdown(context.Background()).Result()
-	if result != "" {
+	if err := cli.Shutdown(context.Background()).Err(); err != nil {
 		return errors.WithStack(err)
 	}
 

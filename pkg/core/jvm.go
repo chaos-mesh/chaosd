@@ -183,8 +183,8 @@ type BytemanTemplateSpec struct {
 // SetLatency retains the integer millisecond syntax used by the CLI.
 func (j *JVMCommand) SetLatency(value string) error {
 	value = strings.TrimSpace(value)
-	if ms, err := strconv.ParseInt(value, 0, strconv.IntSize); err == nil {
-		j.LatencyDuration = int(ms)
+	if ms, err := strconv.Atoi(value); err == nil {
+		j.LatencyDuration = ms
 		return nil
 	}
 	d, err := time.ParseDuration(value)
@@ -226,9 +226,7 @@ func (j *JVMCommand) Validate() error {
 	}
 	j.Class = strings.TrimSpace(j.Class)
 	j.Method = strings.TrimSpace(j.Method)
-	if err := trimOptional("name", &j.Name); err != nil {
-		return err
-	}
+	j.Name = strings.TrimSpace(j.Name)
 	if j.Pid <= 0 {
 		return errors.New("pid must be positive")
 	}
@@ -288,7 +286,7 @@ func (j *JVMCommand) Validate() error {
 		if len(j.ThrowException) == 0 && j.LatencyDuration == 0 {
 			return errors.New("must set one of exception or latency")
 		}
-		return trimOptional("sql-type", &j.SQLType)
+		j.SQLType = strings.TrimSpace(j.SQLType)
 	case "":
 		return errors.New("action not provided")
 	default:
@@ -304,9 +302,9 @@ func (j *JVMCommand) RecoverData() string {
 	return string(data)
 }
 
+func (j JVMCommand) String() string { return j.Action }
+
 func (j *JVMCommand) CompleteDefaults() {
-	j.Class = strings.TrimSpace(j.Class)
-	j.Method = strings.TrimSpace(j.Method)
 	if len(j.Name) == 0 {
 		j.Name = fmt.Sprintf("%s-%s-%s-%s", j.Class, j.Method, j.Action, utils.RandomStringWithCharset(5))
 	}

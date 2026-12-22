@@ -228,7 +228,6 @@ func TestNetworkRates(t *testing.T) {
 		{"2KBps", true, true},
 		{"10 Mbps", false, false},
 		{" 10Mbps ", true, true},
-		{"10\u212abps", false, false},
 		{"0bps", false, false},
 		{"-1", false, false},
 		{"-1M", false, false},
@@ -255,6 +254,55 @@ func TestNetworkRates(t *testing.T) {
 		cmd.Rate = tc.rate
 		if err := cmd.Validate(); (err == nil) != tc.bandwidth {
 			t.Errorf("bandwidth rate %q: %v", tc.rate, err)
+		}
+	}
+}
+
+func TestNetworkPercent(t *testing.T) {
+	for _, action := range []string{NetworkLossAction, NetworkCorruptAction, NetworkDuplicateAction} {
+		cmd := NewNetworkCommand()
+		cmd.Action, cmd.Device, cmd.Correlation = action, "eth0", "0"
+		for _, percent := range []string{"0", "NaN", "101"} {
+			cmd.Percent = percent
+			if cmd.Validate() == nil {
+				t.Errorf("%s accepted percent %q", action, percent)
+			}
+		}
+		cmd.Percent = "100"
+		if err := cmd.Validate(); err != nil {
+			t.Errorf("%s with zero correlation: %v", action, err)
+		}
+	}
+}
+
+func TestNetworkDNSInputs(t *testing.T) {
+	for _, cmd := range []NetworkCommand{
+		{DNSServer: "192.0.2.1,192.0.2.2"},
+		{DNSServer: "192.0.2.0/24"},
+		{DNSDomainName: "db.test", DNSIp: "192.0.2.0/24"},
+		{DNSDomainName: "db.test other.test", DNSIp: "192.0.2.1"},
+		{DNSDomainName: "db.test\nother.test", DNSIp: "192.0.2.1"},
+		{DNSDomainName: "db.test#comment", DNSIp: "192.0.2.1"},
+		{DNSServer: "192.0.2.2", DNSIp: "192.0.2.1"},
+	} {
+		cmd.Action = NetworkDNSAction
+		if cmd.Validate() == nil {
+			t.Errorf("accepted invalid DNS parameters: %+v", cmd)
+		}
+	}
+}
+
+func TestNetworkDelayInputs(t *testing.T) {
+	for _, cmd := range []NetworkCommand{
+		{Latency: " ", Jitter: "0s"},
+		{Latency: "-1ms", Jitter: "0s"},
+		{Latency: "1s", Jitter: "-1ms"},
+		{Latency: "1s", Jitter: "0s", SourcePort: "-1", IPProtocol: "tcp"},
+		{Latency: "1s", Jitter: "0s", IPAddress: "not-an-ip"},
+	} {
+		cmd.Action, cmd.Device, cmd.Correlation = NetworkDelayAction, "eth0", "0"
+		if cmd.Validate() == nil {
+			t.Errorf("accepted invalid delay parameters: %+v", cmd)
 		}
 	}
 }

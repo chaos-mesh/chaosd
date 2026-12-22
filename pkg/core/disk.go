@@ -91,7 +91,7 @@ type DiskOption struct {
 	Percent           string `json:"percent,omitempty"`
 	PayloadProcessNum uint8  `json:"payload-process-num,omitempty"`
 
-	FillByFallocate bool `json:"fallocate,omitempty"`
+	FillByFallocate bool `json:"fallocate"`
 }
 
 func NewDiskOption() *DiskOption {
