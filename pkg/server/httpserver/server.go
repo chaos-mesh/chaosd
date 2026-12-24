@@ -15,6 +15,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -123,16 +124,21 @@ func (s *HttpServer) systemHandler(engine *gin.Engine) {
 	}
 }
 
-// Inspect presence only on creation. Recovery snapshots use the original typed
-// decoder and may contain zero values written by older versions of chaosd.
+// Reject unknown fields and check field presence only on creation.
+// Recovery snapshots may contain fields written by older versions of chaosd.
 func bindAttack(c *gin.Context, attack interface {
 	GetUID() string
 	AttackKind() string
 	SetKind(string)
 }) (func(string) bool, bool) {
 	kind := attack.AttackKind()
+	body, err := c.GetRawData()
+	if err != nil {
+		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
+		return nil, false
+	}
 	var fields map[string]json.RawMessage
-	if err := c.ShouldBindBodyWithJSON(&fields); err != nil {
+	if err := json.Unmarshal(body, &fields); err != nil {
 		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
 		return nil, false
 	}
@@ -140,7 +146,14 @@ func bindAttack(c *gin.Context, attack interface {
 		handleError(c, core.ErrAttackConfigValidation.New("expected a JSON object"))
 		return nil, false
 	}
-	if err := c.ShouldBindBodyWithJSON(attack); err != nil {
+	if strict, ok := attack.(interface{ UnmarshalStrictJSON([]byte) error }); ok {
+		err = strict.UnmarshalStrictJSON(body)
+	} else {
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.DisallowUnknownFields()
+		err = dec.Decode(attack)
+	}
+	if err != nil {
 		_ = c.AbortWithError(http.StatusBadRequest, utils.ErrInvalidRequest.WrapWithNoMessage(err))
 		return nil, false
 	}
