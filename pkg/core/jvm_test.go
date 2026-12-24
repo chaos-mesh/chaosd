@@ -14,6 +14,7 @@
 package core
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/onsi/gomega"
@@ -130,6 +131,20 @@ func TestJVMCommand(t *testing.T) {
 			g.Expect(err.Error()).Should(gomega.ContainSubstring(testCase.errMsg))
 		}
 	}
+}
+
+func TestJVMCommandJSON(t *testing.T) {
+	g := gomega.NewGomegaWithT(t)
+	var cmd JVMCommand
+	snapshot := []byte(`{"latency":100,"legacy":true}`)
+	g.Expect(json.Unmarshal(snapshot, &cmd)).To(gomega.Succeed())
+	g.Expect(cmd.LatencyDuration).To(gomega.Equal(100))
+	g.Expect(cmd.UnmarshalStrictJSON(snapshot)).To(gomega.MatchError(gomega.ContainSubstring(`unknown field "legacy"`)))
+
+	g.Expect(cmd.UnmarshalStrictJSON([]byte(`{"latency":"1.5s"}`))).To(gomega.Succeed())
+	g.Expect(cmd.LatencyDuration).To(gomega.Equal(1500))
+	g.Expect(cmd.UnmarshalStrictJSON([]byte(`{"latency":250}`))).To(gomega.Succeed())
+	g.Expect(cmd.LatencyDuration).To(gomega.Equal(250))
 }
 
 func TestJVMLatency(t *testing.T) {

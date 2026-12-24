@@ -315,6 +315,27 @@ func TestAttackInputRoutes(t *testing.T) {
 	router, store := newAttackRouter(t)
 	const flood = `{"action":"flood","ip-address":"127.0.0.1","port":"5001","duration":"10","rate":" 10M, 1M "`
 	const bandwidth = `{"action":"bandwidth","device":"eth0","rate":" 10Mbps ","limit":1,"buffer":1`
+	for _, tc := range []struct{ kind, field, body string }{
+		{"network", "hostnames", `{"action":"loss","hostnames":"etcd1.ru,etcd2.ru,etcd3.ru","device":"ens2","percent":"100"}`},
+		{"network", "buffers", bandwidth + `,"buffers":null}`},
+		{"http", "counts", `{"action":"request","url":"http://example.test","count":1,"counts":2}`},
+		{"jvm", "latencies", `{"action":"latency","pid":42,"class":"C","method":"m","latency":1500,"latencies":1}`},
+	} {
+		t.Run(tc.kind+"/unknown/"+tc.field, func(t *testing.T) {
+			attack.delivered = nil
+			response := requestAttack(t, router, http.MethodPost, "/api/attack/"+tc.kind, tc.body, http.StatusBadRequest)
+			if attack.delivered != nil {
+				t.Fatalf("invalid input reached dispatch: %+v", attack.delivered)
+			}
+			var result utils.APIError
+			if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(result.Message, fmt.Sprintf("unknown field %q", tc.field)) {
+				t.Errorf("unexpected error: %s", result.Message)
+			}
+		})
+	}
 	write := fmt.Sprintf(`{"action":"write-payload","path":%q,"size":"1M"`, t.TempDir())
 	sentinelConf := filepath.Join(t.TempDir(), "sentinel.conf")
 	if err := os.WriteFile(sentinelConf, []byte("port 26379\n"), 0600); err != nil {
@@ -330,6 +351,7 @@ func TestAttackInputRoutes(t *testing.T) {
 		{"network", `{"action":"bandwidth","rate":"1mbps","limit":1,"buffer":1}`},
 		{"network", bandwidth + `,"peakrate":1}`},
 		{"network", bandwidth + `,"minburst":1}`},
+		{"network", bandwidth + `} {}`},
 		{"disk", write + `,"payload-process-num":0}`},
 		{"disk", write + `,"payload-process-num":256}`},
 		{"jvm", `{"action":"gc","pid":-1}`},

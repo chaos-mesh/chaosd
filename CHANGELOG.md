@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Reduce release archive and Docker image sizes. Chaosd now handles file operations without the standalone `FileTool`, and `PortOccupyTool` reserves a TCP port without serving HTTP. [#324](https://github.com/chaos-mesh/chaosd/pull/324)
 - Upgrade bundled `tproxy` to v0.6.0 and keep HTTP faults active after Chaosd sends the proxy configuration. The bundled binary requires glibc 2.34 or newer. [#325](https://github.com/chaos-mesh/chaosd/pull/325)
 - Run host network operations directly in Chaosd, dropping Kubernetes and container runtime dependencies from the binary. Upgrade the remaining shared Chaos Mesh packages to v2.8.10. [#326](https://github.com/chaos-mesh/chaosd/pull/326)
+- Reject unknown JSON fields in HTTP attack creation requests with `400 Bad Request`.
 
 ### Removed
 

@@ -14,6 +14,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -202,12 +203,25 @@ func (j *JVMCommand) SetLatency(value string) error {
 
 // UnmarshalJSON also accepts duration strings without changing the stored field type.
 func (j *JVMCommand) UnmarshalJSON(data []byte) error {
+	return j.unmarshalJSON(data, false)
+}
+
+// UnmarshalStrictJSON rejects unknown fields in HTTP attack requests.
+func (j *JVMCommand) UnmarshalStrictJSON(data []byte) error {
+	return j.unmarshalJSON(data, true)
+}
+
+func (j *JVMCommand) unmarshalJSON(data []byte, disallowUnknown bool) error {
 	type command JVMCommand
 	input := struct {
 		*command
 		Latency json.RawMessage `json:"latency"`
 	}{command: (*command)(j)}
-	if err := json.Unmarshal(data, &input); err != nil || len(input.Latency) == 0 {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if disallowUnknown {
+		dec.DisallowUnknownFields()
+	}
+	if err := dec.Decode(&input); err != nil || len(input.Latency) == 0 {
 		return err
 	}
 	if input.Latency[0] != '"' {
