@@ -34,5 +34,7 @@ Chaosd injects faults on Linux hosts. Its Cobra CLI and Gin HTTP service share t
 
 ## Prepare changes for delivery
 
+- Summarize the main change in a short commit subject. Omit the body unless the reason needs explanation.
+- In PR descriptions, briefly explain the problem and what changed. Include only essential technical details and any required validation summary. Leave debugging history, local test details, commands, and logs out of the PR.
 - Sign off commits with `git commit -s`.
-- Keep changelog entries under `Unreleased` using Keep a Changelog categories until a release is selected. Describe major capabilities, significant fixes, and necessary upgrade or compatibility notes by their user-visible result. Group dependency upgrades. Omit routine documentation, CI, cache, fixture, and internal changes unless they materially affect users. End each entry for merged PRs with links to those PRs.
+- Keep changelog entries under `Unreleased` using Keep a Changelog categories until a release is selected. Describe major capabilities, significant fixes, and necessary upgrade or compatibility notes by their user-visible result. Group dependency upgrades. Omit routine documentation, CI, cache, fixture, and internal changes unless they materially affect users. For changes merged via PRs, end each entry with Markdown links to all relevant PRs.
