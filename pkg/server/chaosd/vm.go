@@ -15,7 +15,6 @@ package chaosd
 
 import (
 	"errors"
-	"fmt"
 	"os/exec"
 
 	"github.com/pingcap/log"
@@ -34,7 +33,7 @@ func (vm vmAttack) Attack(options core.AttackConfig, _ Environment) error {
 		return errors.New("the type is not VMOption")
 	}
 
-	cmd := exec.Command("bash", "-c", fmt.Sprintf("virsh destroy %s", vmOption.VMName))
+	cmd := exec.Command("virsh", "destroy", "--", vmOption.VMName)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		log.Error(string(output), zap.Error(err))
@@ -55,7 +54,7 @@ func (vmAttack) Recover(exp core.Experiment, _ Environment) error {
 		return errors.New("the type is not VMOption")
 	}
 
-	cmd := exec.Command("bash", "-c", fmt.Sprintf("virsh start %s", vmOption.VMName))
+	cmd := exec.Command("virsh", "start", "--", vmOption.VMName)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		log.Error(string(output), zap.Error(err))

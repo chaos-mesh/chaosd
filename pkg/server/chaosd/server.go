@@ -33,9 +33,29 @@ type Server struct {
 	conf         *config.Config
 	svr          NetworkDaemon
 
-	CmdPools map[string]*utils.CommandPools
+	cmdPoolsMu sync.Mutex
+	CmdPools   map[string]*utils.CommandPools
 
 	nicDown nicDownHelpers
+}
+
+func (s *Server) setCmdPool(uid string, pool *utils.CommandPools) {
+	s.cmdPoolsMu.Lock()
+	defer s.cmdPoolsMu.Unlock()
+	if s.CmdPools == nil {
+		s.CmdPools = make(map[string]*utils.CommandPools)
+	}
+	s.CmdPools[uid] = pool
+}
+
+func (s *Server) takeCmdPool(uid string) (*utils.CommandPools, bool) {
+	s.cmdPoolsMu.Lock()
+	defer s.cmdPoolsMu.Unlock()
+	pool, ok := s.CmdPools[uid]
+	if ok {
+		delete(s.CmdPools, uid)
+	}
+	return pool, ok
 }
 
 func NewServer(

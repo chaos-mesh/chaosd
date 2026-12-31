@@ -15,8 +15,10 @@ package chaosd
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,5 +173,41 @@ func TestScheduledDiskFillPublishesBeforeWait(t *testing.T) {
 		if run.Status != core.RunRecovered || run.Message != "" || run.RecoverCommand == "" {
 			t.Fatalf("disk cleanup failed: status=%s, message=%q, recover=%q", run.Status, run.Message, run.RecoverCommand)
 		}
+	}
+}
+
+func TestDiskServerConcurrentCmdPools(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(dir, "dd"), []byte("#!/bin/sh\nexec /bin/sleep 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{}
+	var wg sync.WaitGroup
+	for i := range 16 {
+		uid := fmt.Sprintf("disk-uid-%d", i)
+		wg.Go(func() {
+			options := &core.DiskAttackConfig{
+				CommonAttackConfig: core.CommonAttackConfig{
+					Kind:   core.DiskServerAttack,
+					Action: core.DiskReadPayloadAction,
+				},
+				Path:      filepath.Join(dir, uid),
+				DdOptions: &[]core.DdOption{{}},
+			}
+			env := Environment{AttackUid: uid, Chaos: s}
+			if err := DiskServerAttack.Attack(options, env); err != nil {
+				t.Errorf("attack %s: %v", uid, err)
+				return
+			}
+			exp := core.Experiment{Uid: uid, Kind: core.DiskServerAttack, RecoverCommand: options.RecoverData()}
+			if err := DiskServerAttack.Recover(exp, env); err != nil {
+				t.Errorf("recover %s: %v", uid, err)
+			}
+		})
+	}
+	wg.Wait()
+	if len(s.CmdPools) != 0 {
+		t.Fatalf("expected CmdPools to be empty after recovery, got %d entries", len(s.CmdPools))
 	}
 }
