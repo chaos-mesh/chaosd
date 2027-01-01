@@ -58,14 +58,16 @@ func (fileAttack) Attack(options core.AttackConfig, env Environment) error {
 		err = os.Rename(attack.SourceFile, attack.DestFile)
 	case core.FileAppendAction:
 		var target string
-		if target, err = resolveAppendTarget(path); err == nil {
+		if target, err = filepath.EvalSymlinks(path); err == nil {
 			attack.FileName = target
 			backup := getBackupName(target, env.AttackUid)
 			if err = copyFile(target, backup); err == nil {
 				var modified bool
 				if modified, err = appendFile(target, attack.Data, attack.Count); err != nil {
 					if modified {
-						_ = os.Rename(backup, target)
+						if restoreErr := os.Rename(backup, target); restoreErr != nil {
+							err = fmt.Errorf("%w (rollback from backup %s failed: %w)", err, backup, restoreErr)
+						}
 					} else {
 						_ = os.Remove(backup)
 					}
@@ -123,17 +125,6 @@ func chmodFile(path string, privilege int) error {
 		return perrors.Annotate(err, string(output))
 	}
 	return nil
-}
-
-func resolveAppendTarget(path string) (string, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
-		return "", err
-	}
-	if info.Mode()&os.ModeSymlink != 0 {
-		return filepath.EvalSymlinks(path)
-	}
-	return path, nil
 }
 
 func copyFile(path, backup string) (err error) {

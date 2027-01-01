@@ -169,6 +169,9 @@ func (attackHTTP) Recover(exp core.Experiment, _ Environment) error {
 
 	procName, err := proc.Name()
 	if err != nil {
+		if errors.Is(err, process.ErrorProcessNotRunning) || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return errors.Wrapf(err, "unexpected error when proc.Name. process pid: %d", proc.Pid)
 	}
 

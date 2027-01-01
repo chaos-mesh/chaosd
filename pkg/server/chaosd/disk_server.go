@@ -120,6 +120,14 @@ func applyPayload(
 	}
 }
 
+func watchDiskServerPool(s *Server, uid string, pool *pkgUtils.CommandPools) {
+	go func() {
+		pool.Wait()
+		pool.Close()
+		s.removeCmdPool(uid, pool)
+	}()
+}
+
 func ApplyDiskServerAttack(options core.AttackConfig, env Environment) error {
 	var attackConf *core.DiskAttackConfig
 	var ok bool
@@ -131,6 +139,7 @@ func ApplyDiskServerAttack(options core.AttackConfig, env Environment) error {
 		cmdPool := pkgUtils.NewCommandPools(context.Background(), nil, poolSize)
 		env.Chaos.setCmdPool(env.AttackUid, cmdPool)
 		fillDisk(attackConf, cmdPool, NewOutputHandler(handleDiskServerOutput, nil))
+		watchDiskServerPool(env.Chaos, env.AttackUid, cmdPool)
 		return nil
 	}
 
@@ -139,6 +148,7 @@ func ApplyDiskServerAttack(options core.AttackConfig, env Environment) error {
 		env.Chaos.setCmdPool(env.AttackUid, cmdPool)
 
 		applyPayload(attackConf, cmdPool, NewOutputHandler(handleDiskServerOutput, nil))
+		watchDiskServerPool(env.Chaos, env.AttackUid, cmdPool)
 	}
 	return nil
 }

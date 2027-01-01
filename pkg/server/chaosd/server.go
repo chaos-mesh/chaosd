@@ -48,6 +48,12 @@ func (s *Server) setCmdPool(uid string, pool *utils.CommandPools) {
 	s.CmdPools[uid] = pool
 }
 
+func (s *Server) getCmdPool(uid string) *utils.CommandPools {
+	s.cmdPoolsMu.Lock()
+	defer s.cmdPoolsMu.Unlock()
+	return s.CmdPools[uid]
+}
+
 func (s *Server) takeCmdPool(uid string) (*utils.CommandPools, bool) {
 	s.cmdPoolsMu.Lock()
 	defer s.cmdPoolsMu.Unlock()
@@ -56,6 +62,14 @@ func (s *Server) takeCmdPool(uid string) (*utils.CommandPools, bool) {
 		delete(s.CmdPools, uid)
 	}
 	return pool, ok
+}
+
+func (s *Server) removeCmdPool(uid string, pool *utils.CommandPools) {
+	s.cmdPoolsMu.Lock()
+	defer s.cmdPoolsMu.Unlock()
+	if s.CmdPools[uid] == pool {
+		delete(s.CmdPools, uid)
+	}
 }
 
 func NewServer(

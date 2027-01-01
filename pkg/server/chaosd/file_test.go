@@ -167,6 +167,23 @@ func TestFileAppendSymlinkAndFailureCleanup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0640), targetInfo.Mode().Perm())
 
+	// Resolving parent-directory symlinks keeps recovery targeting the original file even if the link moves.
+	v1, v2 := filepath.Join(dir, "v1"), filepath.Join(dir, "v2")
+	require.NoError(t, os.Mkdir(v1, 0700))
+	require.NoError(t, os.Mkdir(v2, 0700))
+	v1File := filepath.Join(v1, "data")
+	require.NoError(t, os.WriteFile(v1File, []byte("v1"), 0600))
+	current := filepath.Join(dir, "current")
+	require.NoError(t, os.Symlink(v1, current))
+	parentCmd := core.NewFileCommand()
+	parentCmd.Action, parentCmd.FileName, parentCmd.Data, parentCmd.Count = core.FileAppendAction, filepath.Join(current, "data"), "extra", 1
+	parentUID, err := s.ExecuteAttack(FileAttack, parentCmd, core.CommandMode)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(current))
+	require.NoError(t, os.Symlink(v2, current))
+	require.NoError(t, s.RecoverAttack(parentUID))
+	requireFileContent(t, v1File, "v1")
+
 	// Opening a running executable for writing fails with ETXTBSY even as root.
 	busy := filepath.Join(dir, "busy")
 	sleepData, err := os.ReadFile("/bin/sleep")
