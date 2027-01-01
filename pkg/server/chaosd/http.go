@@ -92,7 +92,9 @@ func (attackHTTP) Attack(options core.AttackConfig, _ Environment) error {
 
 	attackConf.Logger.Info(string(body))
 	attackConf.ProxyPID = cmd.Process.Pid
-	return errors.Wrapf(cmd.Process.Release(), "release tproxy process %d", attackConf.ProxyPID)
+	// Reap tproxy in a long-lived server; the open FIFO keeps it alive after CLI exit.
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
 
 // Interactive tproxy stops on EOF. Its own read-write FIFO keeps stdin open
@@ -158,7 +160,7 @@ func (attackHTTP) Recover(exp core.Experiment, _ Environment) error {
 
 	proc, err := process.NewProcess(int32(attack.ProxyPID))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
+		if errors.Is(err, process.ErrorProcessNotRunning) || errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 
@@ -167,6 +169,9 @@ func (attackHTTP) Recover(exp core.Experiment, _ Environment) error {
 
 	procName, err := proc.Name()
 	if err != nil {
+		if errors.Is(err, process.ErrorProcessNotRunning) || errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		return errors.Wrapf(err, "unexpected error when proc.Name. process pid: %d", proc.Pid)
 	}
 

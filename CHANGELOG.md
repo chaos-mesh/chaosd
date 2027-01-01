@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Include `ebtables` and `procps` in the Docker image so HTTP faults can use `ebtables-legacy` and `sysctl`. [#325](https://github.com/chaos-mesh/chaosd/pull/325)
 - Support absolute `/etc/resolv.conf` symlinks and preserve the hosts backup if resolver recovery fails so a combined DNS experiment can be retried. [#326](https://github.com/chaos-mesh/chaosd/pull/326)
 - Keep traffic control rules with different source ports in separate filter groups. [#326](https://github.com/chaos-mesh/chaosd/pull/326)
+- Preserve original file permissions, symlink targets, and backup cleanup during file `modify` and `append` attacks.
+- Reap exited `tproxy` child processes in server mode and treat already-exited HTTP proxy processes as recovered.
+- Synchronize and clean up disk server command pools to prevent concurrent map panics and leaks.
+- Execute `virsh` and Byteman helpers directly without shell interpolation in VM and JVM faults.
 
 ## [1.7.1] - 2026-12-22
 

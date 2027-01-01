@@ -120,6 +120,14 @@ func applyPayload(
 	}
 }
 
+func watchDiskServerPool(s *Server, uid string, pool *pkgUtils.CommandPools) {
+	go func() {
+		pool.Wait()
+		pool.Close()
+		s.removeCmdPool(uid, pool)
+	}()
+}
+
 func ApplyDiskServerAttack(options core.AttackConfig, env Environment) error {
 	var attackConf *core.DiskAttackConfig
 	var ok bool
@@ -129,16 +137,18 @@ func ApplyDiskServerAttack(options core.AttackConfig, env Environment) error {
 	poolSize := getPoolSize(attackConf)
 	if attackConf.Action == core.DiskFillAction {
 		cmdPool := pkgUtils.NewCommandPools(context.Background(), nil, poolSize)
-		env.Chaos.CmdPools[env.AttackUid] = cmdPool
+		env.Chaos.setCmdPool(env.AttackUid, cmdPool)
 		fillDisk(attackConf, cmdPool, NewOutputHandler(handleDiskServerOutput, nil))
+		watchDiskServerPool(env.Chaos, env.AttackUid, cmdPool)
 		return nil
 	}
 
 	if attackConf.DdOptions != nil {
 		cmdPool := pkgUtils.NewCommandPools(context.Background(), getDeadline(options), poolSize)
-		env.Chaos.CmdPools[env.AttackUid] = cmdPool
+		env.Chaos.setCmdPool(env.AttackUid, cmdPool)
 
 		applyPayload(attackConf, cmdPool, NewOutputHandler(handleDiskServerOutput, nil))
+		watchDiskServerPool(env.Chaos, env.AttackUid, cmdPool)
 	}
 	return nil
 }
@@ -158,7 +168,7 @@ func (diskServerAttack) Recover(exp core.Experiment, env Environment) error {
 		}
 	}
 
-	if cmdPool, ok := env.Chaos.CmdPools[exp.Uid]; ok {
+	if cmdPool, ok := env.Chaos.takeCmdPool(exp.Uid); ok {
 		log.Info(fmt.Sprintf("stop disk attack,read: %s", config.Path))
 		cmdPool.Close()
 	}

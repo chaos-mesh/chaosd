@@ -24,8 +24,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -124,12 +124,14 @@ func TestHTTPProxyRoute(t *testing.T) {
 				t.Fatal("missing proxy PID")
 			}
 			t.Cleanup(func() {
-				var status syscall.WaitStatus
-				if _, err := syscall.Wait4(saved.ProxyPID, &status, 0, nil); err != nil {
-					t.Error(err)
-				} else if !status.Exited() || status.ExitStatus() != 0 {
-					t.Errorf("proxy helper status: %v", status)
+				deadline := time.Now().Add(5 * time.Second)
+				for time.Now().Before(deadline) {
+					if _, err := os.Stat(fmt.Sprintf("/proc/%d", saved.ProxyPID)); os.IsNotExist(err) {
+						return
+					}
+					time.Sleep(10 * time.Millisecond)
 				}
+				t.Errorf("proxy helper %d was not reaped", saved.ProxyPID)
 			})
 			if exp.Kind != core.HTTPAttack || exp.Status != core.Success || exp.LaunchMode != core.ServerMode {
 				t.Fatalf("unexpected persisted experiment: %+v", exp)

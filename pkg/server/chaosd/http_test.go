@@ -142,16 +142,26 @@ func TestHTTPProxyRecover(t *testing.T) {
 
 	// Allow the helper to observe EOF before checking for an early exit.
 	time.Sleep(150 * time.Millisecond)
-	pid, err := syscall.Wait4(config.ProxyPID, nil, syscall.WNOHANG, nil)
-	require.NoError(t, err)
-	require.Zero(t, pid, "proxy exited before recovery")
+	require.NoError(t, syscall.Kill(config.ProxyPID, 0), "proxy exited before recovery")
+	_, err := os.Stat(fmt.Sprintf("/proc/%d", config.ProxyPID))
+	require.NoError(t, err, "proxy exited before recovery")
 
 	exp := core.Experiment{Kind: core.HTTPAttack, RecoverCommand: config.RecoverData()}
 	require.NoError(t, HTTPAttack.Recover(exp, Environment{}))
-	var status syscall.WaitStatus
-	_, err = syscall.Wait4(config.ProxyPID, &status, 0, nil)
-	require.NoError(t, err)
-	require.True(t, status.Exited() && status.ExitStatus() == 0, "proxy status: %v", status)
+	requireProcessGone(t, int32(config.ProxyPID))
+}
+
+func TestHTTPProxyRecoverAlreadyExited(t *testing.T) {
+	setupHTTPProxy(t, "ok")
+	config := &core.HTTPAttackConfig{Logger: logr.Discard()}
+	require.NoError(t, HTTPAttack.Attack(config, Environment{}))
+	require.Positive(t, config.ProxyPID)
+
+	require.NoError(t, syscall.Kill(config.ProxyPID, syscall.SIGTERM))
+	requireProcessGone(t, int32(config.ProxyPID))
+
+	exp := core.Experiment{Kind: core.HTTPAttack, RecoverCommand: config.RecoverData()}
+	require.NoError(t, HTTPAttack.Recover(exp, Environment{}))
 }
 
 func TestHTTPProxyStartupFailure(t *testing.T) {

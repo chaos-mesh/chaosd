@@ -15,6 +15,7 @@ package chaosd
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -95,6 +96,19 @@ func TestFileModifyPrivilege(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.mode, info.Mode())
 	}
+
+	target := filepath.Join(t.TempDir(), "target")
+	link := filepath.Join(filepath.Dir(target), "link")
+	require.NoError(t, os.WriteFile(target, []byte("secret"), 0600))
+	require.NoError(t, os.Symlink(target, link))
+	cmd.FileName = link
+	uid, err := s.ExecuteAttack(FileAttack, cmd, core.ServerMode)
+	require.NoError(t, err)
+	require.Equal(t, 600, cmd.OriginPrivilege)
+	require.NoError(t, s.RecoverAttack(uid))
+	info, err := os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
 }
 
 func TestFileRenameAndAppend(t *testing.T) {
@@ -123,8 +137,68 @@ func TestFileRenameAndAppend(t *testing.T) {
 	requireFileContent(t, cmd.FileName, "originala $value\na $value\n")
 	require.NoError(t, s.RecoverAttack(uid))
 	require.NoFileExists(t, backup)
+	info, err := os.Stat(cmd.DestFile)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0600), info.Mode().Perm())
 	require.NoError(t, s.RecoverAttack(rename))
 	requireFileContent(t, cmd.SourceFile, "original")
+}
+
+func TestFileAppendSymlinkAndFailureCleanup(t *testing.T) {
+	s := newRunTestServer(t)
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target")
+	link := filepath.Join(dir, "link")
+	require.NoError(t, os.WriteFile(target, []byte("original"), 0640))
+	require.NoError(t, os.Symlink(target, link))
+
+	cmd := core.NewFileCommand()
+	cmd.Action, cmd.FileName, cmd.Data, cmd.Count = core.FileAppendAction, link, "added", 1
+	uid, err := s.ExecuteAttack(FileAttack, cmd, core.CommandMode)
+	require.NoError(t, err)
+	requireFileContent(t, target, "originaladded\n")
+	require.NoError(t, s.RecoverAttack(uid))
+
+	linkInfo, err := os.Lstat(link)
+	require.NoError(t, err)
+	require.NotZero(t, linkInfo.Mode()&os.ModeSymlink)
+	requireFileContent(t, target, "original")
+	targetInfo, err := os.Stat(target)
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0640), targetInfo.Mode().Perm())
+
+	// Resolving parent-directory symlinks keeps recovery targeting the original file even if the link moves.
+	v1, v2 := filepath.Join(dir, "v1"), filepath.Join(dir, "v2")
+	require.NoError(t, os.Mkdir(v1, 0700))
+	require.NoError(t, os.Mkdir(v2, 0700))
+	v1File := filepath.Join(v1, "data")
+	require.NoError(t, os.WriteFile(v1File, []byte("v1"), 0600))
+	current := filepath.Join(dir, "current")
+	require.NoError(t, os.Symlink(v1, current))
+	parentCmd := core.NewFileCommand()
+	parentCmd.Action, parentCmd.FileName, parentCmd.Data, parentCmd.Count = core.FileAppendAction, filepath.Join(current, "data"), "extra", 1
+	parentUID, err := s.ExecuteAttack(FileAttack, parentCmd, core.CommandMode)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(current))
+	require.NoError(t, os.Symlink(v2, current))
+	require.NoError(t, s.RecoverAttack(parentUID))
+	requireFileContent(t, v1File, "v1")
+
+	// Opening a running executable for writing fails with ETXTBSY even as root.
+	busy := filepath.Join(dir, "busy")
+	sleepData, err := os.ReadFile("/bin/sleep")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(busy, sleepData, 0700))
+	proc := exec.Command(busy, "10")
+	require.NoError(t, proc.Start())
+	t.Cleanup(func() {
+		_ = proc.Process.Kill()
+		_ = proc.Wait()
+	})
+	failCmd := core.NewFileCommand()
+	failCmd.Action, failCmd.FileName, failCmd.Data, failCmd.Count = core.FileAppendAction, busy, "x", 1
+	require.Error(t, FileAttack.Attack(failCmd, Environment{AttackUid: "fail-uid"}))
+	require.NoFileExists(t, busy+".fail-uid")
 }
 
 func TestFileReplace(t *testing.T) {

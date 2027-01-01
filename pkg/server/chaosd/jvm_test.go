@@ -14,9 +14,12 @@
 package chaosd
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/onsi/gomega"
+	"github.com/stretchr/testify/require"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
@@ -120,4 +123,40 @@ func TestGenerateRuleData(t *testing.T) {
 		g.Expect(err).ShouldNot(gomega.HaveOccurred())
 		g.Expect(ruleData).Should(gomega.Equal(testCase.ruleData))
 	}
+}
+
+func TestJVMAttackExecutesBytemanDirectly(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	logFile := filepath.Join(dir, "byteman.log")
+	bytemanHome := filepath.Join(dir, "byteman home")
+	rulePath := filepath.Join(dir, "rule $(touch injected).btm")
+	require.NoError(t, os.WriteFile(rulePath, []byte("RULE r\nENDRULE\n"), 0600))
+
+	script := "#!/bin/sh\nprintf '%s' \"$(basename \"$0\")\" >> \"$CHAOSD_BYTEMAN_LOG\"\nfor arg in \"$@\"; do printf '|%s' \"$arg\" >> \"$CHAOSD_BYTEMAN_LOG\"; done\nprintf '\\n' >> \"$CHAOSD_BYTEMAN_LOG\"\n"
+	for _, name := range []string{"bminstall.sh", "bmsubmit.sh"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(script), 0700))
+	}
+	t.Setenv("CHAOSD_BYTEMAN_LOG", logFile)
+	t.Setenv("BYTEMAN_HOME", bytemanHome)
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+
+	cmd := core.NewJVMCommand()
+	cmd.Action = core.JVMRuleFileAction
+	cmd.Pid = 4321
+	cmd.Port = 9288
+	cmd.RuleFile = rulePath
+
+	require.NoError(t, JVMAttack.Attack(cmd, Environment{}))
+	exp := core.Experiment{Kind: core.JVMAttack, RecoverCommand: cmd.RecoverData()}
+	require.NoError(t, JVMAttack.Recover(exp, Environment{}))
+
+	require.NoFileExists(t, filepath.Join(dir, "injected"))
+	logged, err := os.ReadFile(logFile)
+	require.NoError(t, err)
+	lines := string(logged)
+	require.Contains(t, lines, "bminstall.sh|-b|-Dorg.jboss.byteman.transform.all|-Dorg.jboss.byteman.verbose|-Dorg.jboss.byteman.compileToBytecode|-p|9288|4321\n")
+	require.Contains(t, lines, "bmsubmit.sh|-p|9288|-b|"+filepath.Join(bytemanHome, "lib", "byteman-helper.jar")+"\n")
+	require.Contains(t, lines, "bmsubmit.sh|-p|9288|-l|"+rulePath+"\n")
+	require.Contains(t, lines, "bmsubmit.sh|-p|9288|-u|")
 }

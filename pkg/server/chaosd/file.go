@@ -15,15 +15,17 @@ package chaosd
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"syscall"
 
-	"github.com/pingcap/errors"
+	perrors "github.com/pingcap/errors"
 
 	"github.com/chaos-mesh/chaosd/pkg/core"
 )
@@ -55,13 +57,27 @@ func (fileAttack) Attack(options core.AttackConfig, env Environment) error {
 	case core.FileRenameAction:
 		err = os.Rename(attack.SourceFile, attack.DestFile)
 	case core.FileAppendAction:
-		if err = copyFile(path, getBackupName(path, env.AttackUid)); err == nil {
-			err = appendFile(path, attack.Data, attack.Count)
+		var target string
+		if target, err = filepath.EvalSymlinks(path); err == nil {
+			attack.FileName = target
+			backup := getBackupName(target, env.AttackUid)
+			if err = copyFile(target, backup); err == nil {
+				var modified bool
+				if modified, err = appendFile(target, attack.Data, attack.Count); err != nil {
+					if modified {
+						if restoreErr := os.Rename(backup, target); restoreErr != nil {
+							err = fmt.Errorf("%w (rollback from backup %s failed: %w)", err, backup, restoreErr)
+						}
+					} else {
+						_ = os.Remove(backup)
+					}
+				}
+			}
 		}
 	case core.FileReplaceAction:
 		err = replaceFile(path, attack.OriginStr, attack.DestStr, attack.Line)
 	}
-	return errors.WithStack(err)
+	return perrors.WithStack(err)
 }
 
 func (fileAttack) Recover(exp core.Experiment, env Environment) error {
@@ -85,12 +101,12 @@ func (fileAttack) Recover(exp core.Experiment, env Environment) error {
 		// Reverse substitution also replaces pre-existing matches of DestStr.
 		err = replaceFile(path, attack.DestStr, attack.OriginStr, attack.Line)
 	}
-	return errors.WithStack(err)
+	return perrors.WithStack(err)
 }
 
 func modifyFilePrivilege(attack *core.FileCommand) error {
-	// Match stat -c %a, including special bits and the stored decimal digits.
-	info, err := os.Lstat(attack.FileName)
+	// Follow symlinks to match chmod, which modifies the target file.
+	info, err := os.Stat(attack.FileName)
 	if err != nil {
 		return err
 	}
@@ -106,12 +122,12 @@ func chmodFile(path string, privilege int) error {
 	// Keep chmod's numeric mode semantics, including set-ID bits on directories.
 	output, err := exec.Command("chmod", "--", strconv.Itoa(privilege), path).CombinedOutput()
 	if err != nil {
-		return errors.Annotate(err, string(output))
+		return perrors.Annotate(err, string(output))
 	}
 	return nil
 }
 
-func copyFile(path, backup string) error {
+func copyFile(path, backup string) (err error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -126,29 +142,50 @@ func copyFile(path, backup string) error {
 	}
 	defer source.Close()
 
-	dest, err := os.Create(backup)
+	dest, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(dest, source); err != nil {
-		dest.Close()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(backup)
+		}
+	}()
+
+	if _, err = io.Copy(dest, source); err != nil {
+		_ = dest.Close()
+		return err
+	}
+	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
+		if chownErr := dest.Chown(int(stat.Uid), int(stat.Gid)); chownErr != nil && !errors.Is(chownErr, os.ErrPermission) {
+			_ = dest.Close()
+			err = chownErr
+			return err
+		}
+	}
+	// Apply mode after Chown because Chown may clear set-ID bits.
+	if err = dest.Chmod(info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)); err != nil {
+		_ = dest.Close()
 		return err
 	}
 	return dest.Close()
 }
 
-func appendFile(path, data string, count int) error {
+func appendFile(path, data string, count int) (bool, error) {
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
-		return err
+		return false, err
 	}
 	for range count {
 		if _, err := fmt.Fprintln(f, data); err != nil {
-			f.Close()
-			return err
+			_ = f.Close()
+			return true, err
 		}
 	}
-	return f.Close()
+	if err := f.Close(); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 func replaceFile(path, origin, dest string, line int) error {
@@ -163,7 +200,7 @@ func replaceFile(path, origin, dest string, line int) error {
 	}
 	output, err := exec.Command("sed", append(args, "-e", expr, "--", path)...).CombinedOutput()
 	if err != nil {
-		return errors.Annotate(err, string(output))
+		return perrors.Annotate(err, string(output))
 	}
 	return nil
 }

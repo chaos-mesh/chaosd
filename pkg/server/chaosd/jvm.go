@@ -19,6 +19,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"text/template"
 
@@ -33,14 +35,12 @@ type jvmAttack struct{}
 
 var JVMAttack AttackType = jvmAttack{}
 
-const bmInstallCommand = "bminstall.sh -b -Dorg.jboss.byteman.transform.all -Dorg.jboss.byteman.verbose -Dorg.jboss.byteman.compileToBytecode -p %d %d"
-const bmSubmitCommand = "bmsubmit.sh -p %d -%s %s"
-
 func (j jvmAttack) Attack(options core.AttackConfig, _ Environment) (err error) {
 	// install agent
 	attack := options.(*core.JVMCommand)
-	bmInstallCmd := fmt.Sprintf(bmInstallCommand, attack.Port, attack.Pid)
-	cmd := exec.Command("bash", "-c", bmInstallCmd)
+	port := strconv.Itoa(attack.Port)
+	cmd := exec.Command("bminstall.sh", "-b", "-Dorg.jboss.byteman.transform.all",
+		"-Dorg.jboss.byteman.verbose", "-Dorg.jboss.byteman.compileToBytecode", "-p", port, strconv.Itoa(attack.Pid))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		// this error will occured when install agent more than once, and will ignore this error and continue to submit rule
@@ -60,8 +60,7 @@ func (j jvmAttack) Attack(options core.AttackConfig, _ Environment) (err error) 
 	}
 
 	// submit helper jar
-	bmSubmitCmd := fmt.Sprintf(bmSubmitCommand, attack.Port, "b", fmt.Sprintf("%s/lib/byteman-helper.jar", os.Getenv("BYTEMAN_HOME")))
-	cmd = exec.Command("bash", "-c", bmSubmitCmd)
+	cmd = exec.Command("bmsubmit.sh", "-p", port, "-b", filepath.Join(os.Getenv("BYTEMAN_HOME"), "lib", "byteman-helper.jar"))
 	output, err = cmd.CombinedOutput()
 	if err != nil {
 		log.Error(string(output), zap.Error(err))
@@ -77,8 +76,7 @@ func (j jvmAttack) Attack(options core.AttackConfig, _ Environment) (err error) 
 		return err
 	}
 
-	bmSubmitCmd = fmt.Sprintf(bmSubmitCommand, attack.Port, "l", ruleFile)
-	cmd = exec.Command("bash", "-c", bmSubmitCmd)
+	cmd = exec.Command("bmsubmit.sh", "-p", port, "-l", ruleFile)
 	output, err = cmd.CombinedOutput()
 	if err != nil {
 		log.Error(string(output), zap.Error(err))
@@ -141,8 +139,7 @@ func (j jvmAttack) Recover(exp core.Experiment, _ Environment) error {
 	}
 	log.Info("create btm file", zap.String("file", filename))
 
-	bmSubmitCmd := fmt.Sprintf(bmSubmitCommand, attack.Port, "u", filename)
-	cmd := exec.Command("bash", "-c", bmSubmitCmd)
+	cmd := exec.Command("bmsubmit.sh", "-p", strconv.Itoa(attack.Port), "-u", filename)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		log.Error(string(output), zap.Error(err))

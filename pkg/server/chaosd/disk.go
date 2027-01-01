@@ -80,7 +80,8 @@ func applyDiskAttack(options core.AttackConfig, env Environment, publish func())
 	outputChan := make(chan any, poolSize+1)
 	if attackConf.Action == core.DiskFillAction {
 		cmdPool := pkgUtils.NewCommandPools(context.Background(), nil, poolSize)
-		env.Chaos.CmdPools[env.AttackUid] = cmdPool
+		env.Chaos.setCmdPool(env.AttackUid, cmdPool)
+		defer env.Chaos.removeCmdPool(env.AttackUid, cmdPool)
 		fillDisk(attackConf, cmdPool, NewOutputHandler(handleDiskAttackOutput, outputChan))
 		if publish != nil {
 			publish()
@@ -92,7 +93,8 @@ func applyDiskAttack(options core.AttackConfig, env Environment, publish func())
 
 	if attackConf.DdOptions != nil {
 		cmdPool := pkgUtils.NewCommandPools(context.Background(), getDeadline(options), poolSize)
-		env.Chaos.CmdPools[env.AttackUid] = cmdPool
+		env.Chaos.setCmdPool(env.AttackUid, cmdPool)
+		defer env.Chaos.removeCmdPool(env.AttackUid, cmdPool)
 
 		applyPayload(attackConf, cmdPool, NewOutputHandler(handleDiskAttackOutput, outputChan))
 		if publish != nil {
@@ -111,7 +113,7 @@ func (diskAttack) Recover(exp core.Experiment, env Environment) error {
 		return err
 	}
 	config := *attackConfig.(*core.DiskAttackConfig)
-	if cmdPool, ok := env.Chaos.CmdPools[exp.Uid]; ok {
+	if cmdPool, ok := env.Chaos.takeCmdPool(exp.Uid); ok {
 		cmdPool.Close()
 	}
 

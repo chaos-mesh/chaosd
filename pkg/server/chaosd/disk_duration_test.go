@@ -15,8 +15,10 @@ package chaosd
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -49,9 +51,10 @@ func TestDiskPayloadDuration(t *testing.T) {
 				var err error
 				if server {
 					err = ApplyDiskServerAttack(options, env)
-					pool := env.Chaos.CmdPools[env.AttackUid]
-					pool.Wait()
-					pool.Close()
+					if pool := env.Chaos.getCmdPool(env.AttackUid); pool != nil {
+						pool.Wait()
+						pool.Close()
+					}
 				} else {
 					err = ApplyDiskAttack(options, env)
 				}
@@ -172,4 +175,66 @@ func TestScheduledDiskFillPublishesBeforeWait(t *testing.T) {
 			t.Fatalf("disk cleanup failed: status=%s, message=%q, recover=%q", run.Status, run.Message, run.RecoverCommand)
 		}
 	}
+}
+
+func TestDiskServerConcurrentCmdPools(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(dir, "dd"), []byte("#!/bin/sh\nexec /bin/sleep 1\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{}
+	var wg sync.WaitGroup
+	for i := range 16 {
+		uid := fmt.Sprintf("disk-uid-%d", i)
+		wg.Go(func() {
+			options := &core.DiskAttackConfig{
+				CommonAttackConfig: core.CommonAttackConfig{
+					Kind:   core.DiskServerAttack,
+					Action: core.DiskReadPayloadAction,
+				},
+				Path:      filepath.Join(dir, uid),
+				DdOptions: &[]core.DdOption{{}},
+			}
+			env := Environment{AttackUid: uid, Chaos: s}
+			if err := DiskServerAttack.Attack(options, env); err != nil {
+				t.Errorf("attack %s: %v", uid, err)
+				return
+			}
+			exp := core.Experiment{Uid: uid, Kind: core.DiskServerAttack, RecoverCommand: options.RecoverData()}
+			if err := DiskServerAttack.Recover(exp, env); err != nil {
+				t.Errorf("recover %s: %v", uid, err)
+			}
+		})
+	}
+	wg.Wait()
+	s.cmdPoolsMu.Lock()
+	remaining := len(s.CmdPools)
+	s.cmdPoolsMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("expected CmdPools to be empty after recovery, got %d entries", remaining)
+	}
+
+	// Completed server-mode pools should also clean themselves up without explicit recovery.
+	doneUID := "disk-auto-cleanup"
+	doneOpts := &core.DiskAttackConfig{
+		CommonAttackConfig: core.CommonAttackConfig{
+			SchedulerConfig: core.SchedulerConfig{Duration: "50ms"},
+			Kind:            core.DiskServerAttack,
+			Action:          core.DiskReadPayloadAction,
+		},
+		Path:      filepath.Join(dir, doneUID),
+		DdOptions: &[]core.DdOption{{}},
+	}
+	if err := DiskServerAttack.Attack(doneOpts, Environment{AttackUid: doneUID, Chaos: s}); err != nil {
+		t.Fatalf("attack %s: %v", doneUID, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if s.getCmdPool(doneUID) == nil {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("expected completed pool %s to be cleaned up automatically", doneUID)
 }
